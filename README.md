@@ -2,6 +2,10 @@
 
 Record a manuscript one line at a time, pick the takes you want, and listen to the whole thing. You need Python 3.11 or later and ffmpeg on your PATH.
 
+![The narration booth playing a Japanese reading in the ja_bobcat-a voice, with furigana above the kanji in the current cue](docs/screenshot.png)
+
+*Playing the model reading for a Japanese cue, with furigana turned on.*
+
 Save a file called `talk.md` with a numbered line for each cue. Use a heading to start a chapter and italics for a note you want to see while recording.
 
 ```markdown
