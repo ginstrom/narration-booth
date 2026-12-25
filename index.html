@@ -6,7 +6,7 @@
 rt{font-size:.48em;color:#476956}#reading{background:#e5eee2}#feedback{white-space:pre-wrap;overflow-wrap:anywhere;border-left:3px solid #76a58a;padding-left:14px}#practice,#privacy{font-size:13px}#coach{margin-top:16px}input{accent-color:#193b34}
 @media(max-width:760px){main{grid-template-columns:1fr;margin:16px auto;padding:0 12px;gap:12px}aside{max-height:145px;order:2}h1{min-height:0}header{padding:10px}progress{display:none}}
 </style>
-<header><img id="icon" hidden alt=""><div><b id="title"></b><br><small>NARRATION BOOTH　/　<span id="episode"></span></small></div><span class="push" id="count"></span><progress id="bar"></progress><select aria-label="Preview processing" style="color:#193b34" id="mode"><option>Drier</option><option>Light</option><option>Raw</option></select><button id="mix">Compose preview</button></header>
+<header><img id="icon" hidden alt=""><div><b id="title"></b><br><small>NARRATION BOOTH　/　<span id="episode"></span></small></div><span class="push" id="count"></span><progress id="bar"></progress><select aria-label="Processing for takes and previews" style="color:#193b34" id="mode"><option>Drier</option><option>Light</option><option>Raw</option></select><button id="mix">Compose preview</button></header>
 <main><aside id="list"></aside><section><article>
 <div class="row"><label id="num"></label><span class="push" id="chapter" lang="ja"></span></div>
 <p class="row" id="practice"><button id="reading">▶ Japanese reading</button><label><input type="checkbox" id="ruby"> Furigana</label><span id="hint"></span></p>
@@ -21,7 +21,7 @@ rt{font-size:.48em;color:#476956}#reading{background:#e5eee2}#feedback{white-spa
 </div>
 <nav><button id="prev">← Back</button><button id="next">Next →</button><button class="push" id="missing">Next unrecorded</button></nav>
 </article>
-<footer>Individual takes play raw · Space to record or stop · ← → to navigate · First take selected automatically</footer>
+<footer><span id="playback"></span> · Space to record or stop · ← → to navigate · First take selected automatically</footer>
 <div id="out" hidden><b id="summary"></b><div class="row"><audio controls id="preview"></audio><a href="/preview.wav" download>WAV</a><a href="/preview.srt" download>Draft SRT</a><a href="/edit.json" download>Edit list</a></div></div>
 <p id="folder"></p>
 </section></main>
@@ -83,6 +83,10 @@ for(const el of [$('player'),$('preview')])el.onplay=()=>{
  if(locked){el.pause();return}
  stopReading()
 }
+$('player').onerror=()=>{
+ $('error').textContent=$('mode').value==='Raw'?'Could not play this take.':'Could not process this take. Choose Raw to hear the recording.'
+}
+function showMode(){$('playback').textContent='Takes play '+($('mode').value==='Raw'?'raw':'with '+$('mode').value+' processing')}
 const reports=new Map()
 let analyzing=''
 function showReport(){
@@ -105,7 +109,7 @@ $('diagnose').onclick=async()=>{
 function audition(){
  showReport()
  const take=$('takes').value
- $('player').src='/'+take
+ $('player').src='/'+take+'?mode='+$('mode').value
  const chosen=state.selected[state.lines[i].id]===take
  $('keep').textContent=chosen?'✓ Selected':'Use take'
  off('keep',chosen)
@@ -149,7 +153,9 @@ async function refresh(latest=false){
  $('title').textContent=state.title
  document.title=state.title+' · '+state.episode
  if(state.icon){$('icon').hidden=false;$('icon').src=$('favicon').href='/bear.png'}
- $('episode').textContent=state.episode;if(opening)i=Math.min(state.lines.length-1,Number(localStorage.getItem('cue-'+state.episode))||0);if(!state.processing){$('mode').value='Raw';off('mode',true)}go(i,latest);lock(false)
+ $('episode').textContent=state.episode;if(opening)i=Math.min(state.lines.length-1,Number(localStorage.getItem('cue-'+state.episode))||0);if(opening&&['Drier','Light','Raw'].includes(localStorage.getItem('mode')))$('mode').value=localStorage.getItem('mode')
+ if(!state.processing){$('mode').value='Raw';off('mode',true)}
+ showMode();go(i,latest);lock(false)
 }
 async function save(){
  lock(true)
@@ -194,7 +200,12 @@ $('rec').onclick=record;$('retry').onclick=save
 $('prev').onclick=()=>go(i-1);$('next').onclick=()=>go(i+1)
 $('missing').onclick=()=>{for(let k=1;k<=state.lines.length;k++){const j=(i+k)%state.lines.length;if(!state.lines[j].takes.length)return go(j)}}
 $('takes').onchange=audition;$('keep').onclick=()=>change('choose',$('takes').value);$('skip').onclick=()=>change('skip')
-$('mode').onchange=()=>{$('out').hidden=true;$('preview').pause()}
+$('mode').onchange=()=>{
+ const playing=!$('player').paused
+ localStorage.setItem('mode',$('mode').value)
+ $('out').hidden=true;$('preview').pause();$('error').textContent='';showMode()
+ if(state.lines[i].takes.length){audition();if(playing)$('player').play().catch(()=>{})}
+}
 $('mix').onclick=async()=>{
  lock(true);stopReading();$('player').pause()
  try{

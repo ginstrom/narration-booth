@@ -4,7 +4,7 @@ from threading import Lock
 from pathlib import Path
 import asyncio, shutil
 import coach, japanese
-import argparse, json, os, re, subprocess, time, wave, webbrowser
+import argparse, io, json, os, re, subprocess, time, wave, webbrowser
 
 HERE = Path(__file__).resolve().parent
 try:
@@ -66,6 +66,15 @@ def compose(selected, mode):
         [dict(cue, file=selected.get(k), processing=mode) for k, cue in lines.items()], ensure_ascii=False, indent=2))
 
 
+def processed_take(name, mode):
+    mixes, _, _ = render(DATA, {name.split('-')[0]: name})
+    buffer = io.BytesIO()
+    with wave.open(buffer, 'wb') as out:
+        out.setparams((1, 2, 48000, 0, 'NONE', ''))
+        out.writeframes(mixes[mode].tobytes())
+    return buffer.getvalue()
+
+
 def raw_preview(selected):
     samples, captions = 0, []
     with wave.open(str(DATA / 'preview.tmp'), 'wb') as out:
@@ -104,7 +113,7 @@ class Booth(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed():
             return self.send_error(403)
-        path = self.path.split('?')[0]
+        path, _, query = self.path.partition('?')
         if path == '/':
             return self.reply((HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8')
         if path == '/bear.png' and icon:
@@ -116,9 +125,27 @@ class Booth(BaseHTTPRequestHandler):
                                    icon=bool(icon), folder=str(DATA), processing=bool(render)))
         if re.fullmatch(r'/(?:\d+-\d+\.wav|preview\.wav|preview\.srt|edit\.json)', path):
             file = DATA / path[1:]
+            if match := re.fullmatch(r'mode=(\w+)', query):
+                return self.audition(file, match[1])
             if file.is_file():
                 return self.reply(file.read_bytes(), 'audio/wav' if path.endswith('.wav') else 'text/plain; charset=utf-8')
         self.send_error(404)
+
+    def audition(self, file, mode):
+        if mode not in ('Drier', 'Light', 'Raw') or not re.fullmatch(r'\d+-\d+\.wav', file.name):
+            return self.send_error(400)
+        if not file.is_file():
+            return self.send_error(404)
+        if mode == 'Raw':
+            return self.reply(file.read_bytes(), 'audio/wav')
+        if not render:
+            return self.send_error(503)
+        try:
+            audio = processed_take(file.name, mode)
+        except (ValueError, AssertionError) as error:
+            print('Could not process', file.name, error, flush=True)
+            return self.send_error(422)
+        return self.reply(audio, 'audio/wav')
 
     lock = Lock()
 

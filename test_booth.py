@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import wave
 
@@ -54,6 +55,31 @@ class BoothTest(unittest.TestCase):
                 self.assertTrue(request('/preview.wav').startswith(b'RIFF'))
             with server(script) as (request, folder):
                 self.assertEqual(json.loads(request('/state'))['selected'], first)
+
+    def test_processed_take(self):
+        try:
+            import compare  # noqa: F401
+        except ImportError:
+            self.skipTest('Install requirements.txt to test processing')
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / 'script.md'
+            script.write_text('01. Hello')
+            with server(script) as (request, folder):
+                name = json.loads(request('/record/01', audio()))['01']
+                saved = (folder / name).read_bytes()
+                results = {mode: request(f'/{name}?mode={mode}') for mode in ('Raw', 'Light', 'Drier')}
+                self.assertEqual(results['Raw'], saved)
+                self.assertEqual(len(set(results.values())), 3)
+                for result in results.values():
+                    with wave.open(io.BytesIO(result)) as clip:
+                        self.assertEqual(clip.getframerate(), 48000)
+                        self.assertGreater(clip.getnframes(), 0)
+                self.assertEqual((folder / name).read_bytes(), saved)
+                for path, code in ((f'/{name}?mode=Loud', 400), ('/01-0.wav?mode=Drier', 404)):
+                    with self.assertRaises(HTTPError) as error:
+                        request(path)
+                    error.exception.close()
+                    self.assertEqual(error.exception.code, code)
 
     def test_episode(self):
         with tempfile.TemporaryDirectory() as tmp:

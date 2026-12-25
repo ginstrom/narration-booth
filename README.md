@@ -19,6 +19,8 @@ Run `python3 booth.py talk.md --open`. Leave the terminal open while you record.
 
 Press Space to record or stop. Use the arrow keys to move between cues. The booth picks the first take for you. Record another, listen to it, and click **Use take** if you like it better. **Exclude** leaves the files alone. Click **Compose preview** to hear the selected takes together.
 
+With the optional audio processing installed, takes play with **Drier** processing by default. Use the menu at the top to switch to **Light** or **Raw**. The same setting applies to the preview, and the browser remembers it. The recordings on disk stay raw.
+
 Back up `talk.booth/` along with your manuscript. The folder holds the WAV files, `choices.json`, and the latest `preview.wav`, `preview.srt`, and `edit.json`. Each cue number identifies its recordings. Keep the numbers unique and stable, including leading zeros.
 
 ## Other layouts
@@ -39,7 +41,7 @@ python3 booth.py talk.md --voice ja_bear --open
 
 You can also set `BOOTH_VOICE`. The command line wins. For a quick reading on a Mac without the model or the Office Species checkout, use `--voice Kyoko` to run `say`.
 
-For furigana, Light and Drier previews, and the comparison player, run the following from this directory. I tested this with Python 3.14.
+For furigana, Light and Drier processing, and the comparison player, run the following from this directory. I tested this with Python 3.14.
 
 ```sh
 python3 -m venv .venv
