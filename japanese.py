@@ -1,5 +1,7 @@
 """Local reading aids for Japanese cues."""
+from array import array
 import hashlib
+import io
 import os
 import shutil
 import tomllib
@@ -7,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import wave
 from threading import Lock
 
 
@@ -111,6 +114,48 @@ def reference(data, text, voice):
                 raise RuntimeError('Empty reading')
             wav.replace(audio)
     return audio
+
+
+def samples16(path):
+    """Read a mono WAV as 16-bit samples. The model voices are saved as 24-bit."""
+    with wave.open(str(path)) as clip:
+        width, rate = clip.getsampwidth(), clip.getframerate()
+        if clip.getnchannels() != 1 or width not in (2, 3):
+            raise RuntimeError('Unexpected audio format in ' + str(path))
+        data = clip.readframes(clip.getnframes())
+    if width == 3:
+        top = bytearray(len(data) // 3 * 2)
+        top[::2], top[1::2] = data[1::3], data[2::3]
+        data = bytes(top)
+    return array('h', data), rate
+
+
+def trim(samples, rate):
+    """Drop the silence around a reading so the pause between lines is ours to set."""
+    loud = [i for i in range(0, len(samples), 48) if max(map(abs, samples[i:i + 48])) > 200]
+    if not loud:
+        return samples
+    margin = rate // 20
+    return samples[max(0, loud[0] - margin):loud[-1] + 48 + margin]
+
+
+def join(readings):
+    """Join (id, text, WAV path) readings. Return the WAV and each line's start in seconds."""
+    joined, cues, rate, pause = array('h'), [], None, 0
+    for key, text, path in readings:
+        samples, found = samples16(path)
+        if rate not in (None, found):
+            raise RuntimeError('The readings do not share one sample rate')
+        rate = found
+        joined.extend(array('h', bytes(2 * int(rate * pause))))
+        cues.append(dict(id=key, start=round(len(joined) / rate, 3)))
+        joined.extend(trim(samples, rate))
+        pause = .6 if text.rstrip('」』）)"”').endswith(('。', '！', '？', '.', '!', '?')) else .35
+    buffer = io.BytesIO()
+    with wave.open(buffer, 'wb') as out:
+        out.setparams((1, 2, rate, 0, 'NONE', ''))
+        out.writeframes(joined.tobytes())
+    return buffer.getvalue(), cues
 
 
 def spoken(tokenizer, text):

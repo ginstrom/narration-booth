@@ -1,4 +1,5 @@
 """Offline checks for practice mode. No ChatGPT account required."""
+import io
 import json
 from pathlib import Path
 import shutil
@@ -6,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
+import wave
 
 import coach
 import japanese
@@ -55,13 +57,45 @@ class PracticeTest(unittest.TestCase):
                 self.assertNotEqual(first, japanese.reference(root, 'きょう', 'ja_bobcat-a'))
                 self.assertEqual(run.call_count, 3)
 
+    def test_join(self):
+        # The model voices are 24-bit and macOS speech is 16-bit. Both must work.
+        for width, tone in ((2, b'\x00\x10'), (3, b'\x07\x00\x10')):
+            with self.subTest(width=width), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / 'line.wav'
+                with wave.open(str(path), 'wb') as clip:
+                    clip.setparams((1, width, 48000, 0, 'NONE', ''))
+                    clip.writeframes(bytes(width * 48000) + tone * 48000 + bytes(width * 48000))
+                data, cues = japanese.join([('01', '今日は、', path), ('02', '晴れ。', path), ('03', '終わり', path)])
+                with wave.open(io.BytesIO(data)) as clip:
+                    seconds = clip.getnframes() / clip.getframerate()
+                    clip.setpos(24000)
+                    self.assertEqual(clip.readframes(1), b'\x00\x10')
+                # One second of sound with 0.05 s either side, then a short or a full pause.
+                self.assertEqual([cue['id'] for cue in cues], ['01', '02', '03'])
+                for cue, start in zip(cues, (0, 1.45, 3.15)):
+                    self.assertAlmostEqual(cue['start'], start, places=2)
+                self.assertAlmostEqual(seconds, 4.25, places=2)
+
+    @unittest.skipUnless(shutil.which('say'), 'Needs macOS speech')
+    def test_section(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / 'test.md'
+            script.write_text('## A\n01. 一。\n02. 二。\n## B\n03. 三。\n## A\n04. 四。')
+            with server(script, '--voice', 'Kyoko') as (request, folder):
+                for key, expected in (('02', ['01', '02']), ('03', ['03']), ('04', ['04'])):
+                    with request.open('/section/' + key, b'') as response:
+                        self.assertTrue(response.read().startswith(b'RIFF'))
+                        cues = json.loads(response.headers['X-Cues'])
+                    self.assertEqual([cue['id'] for cue in cues], expected)
+                self.assertEqual(json.loads(request('/state'))['selected'], {})
+
     def test_wrong_take(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / 'test.md'
             script.write_text('01. 今日\n02. 明日')
             with server(script) as (request, folder):
                 name = json.loads(request('/record/01', audio()))['01']
-                for path in ['/diagnose/02/' + name, '/diagnose/01/01-0.wav', '/reference/99']:
+                for path in ['/diagnose/02/' + name, '/diagnose/01/01-0.wav', '/reference/99', '/section/99']:
                     with self.assertRaises(HTTPError) as error:
                         request(path, b'')
                     error.exception.close()

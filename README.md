@@ -23,6 +23,8 @@ With the optional audio processing installed, takes play with **Drier** processi
 
 Back up `talk.booth/` along with your manuscript. The folder holds the WAV files, `choices.json`, and the latest `preview.wav`, `preview.srt`, and `edit.json`. Each cue number identifies its recordings. Keep the numbers unique and stable, including leading zeros.
 
+See the [practice plan](docs/practice-plan.md) for what is coming next.
+
 ## Other layouts
 
 - `python3 booth.py episodes/01/` reads `episodes/01/docs/01-narration.md` and saves to `episodes/01/booth/`.
@@ -38,6 +40,8 @@ For those voices you'll need an Apple silicon Mac, [uv](https://docs.astral.sh/u
 python3 booth.py --list-voices
 python3 booth.py talk.md --voice ja_bear --open
 ```
+
+Click **Play section** to hear every line under the current heading as one piece. The booth follows along, and choosing another line in the section jumps to it. **Loop** repeats the line or section. The speed menu slows the voice without lowering its pitch. The first time through a section, the booth prepares each line and shows its progress.
 
 You can also set `BOOTH_VOICE`. The command line wins. For a quick reading on a Mac without the model or the Office Species checkout, use `--voice Kyoko` to run `say`.
 

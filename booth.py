@@ -34,6 +34,22 @@ def manuscript(path):
     return lines
 
 
+def section(key):
+    """Return the unbroken run of cues around key that share its heading."""
+    keys = list(lines)
+    first = last = keys.index(key)
+    chapter = lines[key]['chapter']
+    while first and lines[keys[first - 1]]['chapter'] == chapter:
+        first -= 1
+    while last + 1 < len(keys) and lines[keys[last + 1]]['chapter'] == chapter:
+        last += 1
+    return keys[first:last + 1]
+
+
+def reading(key):
+    return japanese.reference(DATA, lines[key].get('spoken', lines[key]['text']), voice)
+
+
 def choices():
     return json.loads(CHOICES.read_text()) if CHOICES.exists() else {}
 
@@ -96,7 +112,7 @@ def raw_preview(selected):
 
 
 class Booth(BaseHTTPRequestHandler):
-    def reply(self, data, mime='application/json', status=200):
+    def reply(self, data, mime='application/json', status=200, **headers):
         if not isinstance(data, bytes):
             data = json.dumps(data).encode()
         self.send_response(status)
@@ -104,6 +120,8 @@ class Booth(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.send_header('X-Frame-Options', 'DENY')
         self.send_header('Cache-Control', 'no-store')
+        for name, value in headers.items():
+            self.send_header(name.replace('_', '-'), value)
         self.end_headers()
         self.wfile.write(data)
 
@@ -152,7 +170,7 @@ class Booth(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed() or self.headers.get('X-Booth') != '1':
             return self.send_error(403)
-        match = re.fullmatch(r'/(reference|diagnose)/(\d+)(?:/(\d+-\d+\.wav))?', self.path)
+        match = re.fullmatch(r'/(reference|section|diagnose)/(\d+)(?:/(\d+-\d+\.wav))?', self.path)
         if match:
             return self.practice(*match.groups())
         with self.lock:
@@ -169,7 +187,10 @@ class Booth(BaseHTTPRequestHandler):
         if voice_error:
             return self.reply(dict(error=voice_error), status=503)
         try:
-            audio = japanese.reference(DATA, lines[key].get('spoken', text), voice)
+            if action == 'section':
+                audio, cues = japanese.join([(k, lines[k]['text'], reading(k)) for k in section(key)])
+                return self.reply(audio, 'audio/wav', X_Cues=json.dumps(cues))
+            audio = reading(key)
             if not name:
                 return self.reply(audio.read_bytes(), 'audio/wav')
         except (OSError, subprocess.SubprocessError, RuntimeError, KeyError):

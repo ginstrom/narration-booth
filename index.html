@@ -3,13 +3,13 @@
 <link id="favicon" rel="icon" href="data:,"><title>Narration booth</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f5f2e9;color:#243e37;font:15px system-ui}header,footer,.row,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{background:#193b34;color:#fff9e7;padding:15px 5vw}img{image-rendering:pixelated}b{font-size:19px}small,label{font-size:12px;letter-spacing:.06em;font-weight:650}main{max-width:1180px;margin:4vh auto;padding:0 24px;display:grid;grid-template-columns:260px 1fr;gap:32px}aside{max-height:76vh;overflow:auto}button,select,a{font:inherit;color:inherit;cursor:pointer;border-radius:10px;background:white;border:1px solid #d3d9cf;padding:10px 15px;text-decoration:none}button:hover,a:hover{background:#e5eee2}button:disabled,select:disabled{opacity:.5;cursor:default}aside button{background:none;width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;border:0;padding:9px}aside .here{background:#d1e5d5;font-weight:bold}aside small{display:block;margin:15px 10px 6px}article{background:#fffefa;border:1px solid #dfe0d4;border-radius:20px;padding:clamp(18px,3vw,42px);box-shadow:0 4px 0 #e6e4da}section{min-width:0}h1{font:600 clamp(24px,2.65vw,38px)/1.8 system-ui;min-height:5.5em;letter-spacing:.03em;margin:26px 0;text-wrap:pretty}p{line-height:1.6;color:#566b60}#note{border-left:3px solid #dfa942;padding-left:14px}#rec{background:#ba412c;color:white;font-weight:bold;border:0;padding:15px 26px}#rec.live{background:#862417}#mix{background:#ffda80;color:#233f33;font-weight:bold;border:none}#status{font-variant-numeric:tabular-nums}nav{border-top:1px solid #dedfd7;margin-top:24px;padding-top:18px}audio{max-width:100%;height:42px;flex:1;min-width:180px}.push{margin-left:auto}progress{accent-color:#e9bf57;max-width:22vw}footer{margin:20px 0;font-size:13px}#folder{overflow-wrap:anywhere;font:12px monospace}#out{margin-top:16px}#error{color:#a0321e} [hidden]{display:none!important}
-rt{font-size:.48em;color:#476956}#reading{background:#e5eee2}#feedback{white-space:pre-wrap;overflow-wrap:anywhere;border-left:3px solid #76a58a;padding-left:14px}#practice,#privacy{font-size:13px}#coach{margin-top:16px}input{accent-color:#193b34}
+rt{font-size:.48em;color:#476956}#reading,#section{background:#e5eee2}#feedback{white-space:pre-wrap;overflow-wrap:anywhere;border-left:3px solid #76a58a;padding-left:14px}#practice,#privacy{font-size:13px}#coach{margin-top:16px}input{accent-color:#193b34}
 @media(max-width:760px){main{grid-template-columns:1fr;margin:16px auto;padding:0 12px;gap:12px}aside{max-height:145px;order:2}h1{min-height:0}header{padding:10px}progress{display:none}}
 </style>
 <header><img id="icon" hidden alt=""><div><b id="title"></b><br><small>NARRATION BOOTH　/　<span id="episode"></span></small></div><span class="push" id="count"></span><progress id="bar"></progress><select aria-label="Processing for takes and previews" style="color:#193b34" id="mode"><option>Drier</option><option>Light</option><option>Raw</option></select><button id="mix">Compose preview</button></header>
 <main><aside id="list"></aside><section><article>
 <div class="row"><label id="num"></label><span class="push" id="chapter" lang="ja"></span></div>
-<p class="row" id="practice"><button id="reading">▶ Japanese reading</button><label><input type="checkbox" id="ruby"> Furigana</label><span id="hint"></span></p>
+<p class="row" id="practice"><button id="reading">▶ Japanese reading</button><button id="section">▶ Play section</button><select id="speed" aria-label="Reading speed"><option value="0.7">0.7×</option><option value="0.8">0.8×</option><option value="0.9">0.9×</option><option value="1" selected>1×</option><option value="1.1">1.1×</option></select><label><input type="checkbox" id="loop"> Loop</label><label><input type="checkbox" id="ruby"> Furigana</label><span id="hint"></span></p>
 <audio id="model"></audio>
 <h1 lang="ja" id="line"></h1><p id="note"></p>
 <div class="row"><button id="rec">●　Record</button><span id="status" role="status"></span><meter min="0" max="1" id="meter" hidden></meter></div>
@@ -54,30 +54,79 @@ function showLine(){
 }
 $('ruby').onchange=()=>{localStorage.setItem('furigana',$('ruby').checked);showLine()}
 const model=$('model')
-let generation=0,reading=false
+let generation=0,reading='',section=null
+const labels={reading:'▶ Japanese reading',section:'▶ Play section'}
 function stopReading(){
- reading=false
+ reading='';section=null
  generation++
  model.pause()
  if(model.hasAttribute('src')){
   URL.revokeObjectURL(model.src);model.removeAttribute('src');model.load()
  }
- $('reading').textContent='▶ Japanese reading'
+ for(const id in labels)$(id).textContent=labels[id]
 }
-model.onended=stopReading
-$('reading').onclick=async()=>{
- if(reading){stopReading();return}
+function sectionCues(){
+ const {lines}=state
+ let a=i,b=i
+ while(a&&lines[a-1].chapter===lines[i].chapter)a--
+ while(b+1<lines.length&&lines[b+1].chapter===lines[i].chapter)b++
+ return lines.slice(a,b+1)
+}
+model.ontimeupdate=()=>{
+ if(!section||model.seeking||locked)return
+ const cue=section.findLast(c=>c.start<=model.currentTime+.15)||section[0]
+ if(cue.id!==state.lines[i].id)go(state.lines.findIndex(v=>v.id===cue.id),false,true)
+}
+model.onended=()=>{
+ if($('loop').checked){
+  const id=generation
+  setTimeout(()=>{if(id===generation&&model.ended)model.play().catch(()=>{})},600)
+  return
+ }
+ const first=section?state.lines.findIndex(v=>v.id===section[0].id):i
+ stopReading()
+ if(first!==i&&!locked)go(first)
+}
+function setSpeed(){model.defaultPlaybackRate=model.playbackRate=Number($('speed').value)}
+$('speed').onchange=()=>{localStorage.setItem('speed',$('speed').value);setSpeed()}
+async function post(path){
+ const r=await fetch('/'+path,{method:'POST',headers:{'X-Booth':'1'},body:''})
+ if(!r.ok)throw Error(r.headers.get('content-type')==='application/json'?(await r.json()).error:'Could not play the reading. Check the booth terminal.')
+ return r
+}
+async function listen(kind){
+ const stopping=reading===kind
+ stopReading()
+ if(stopping)return
  $('player').pause();$('preview').pause();$('error').textContent=''
- const id=++generation
- reading=true
- $('reading').textContent='■ Preparing…'
+ const id=generation,key=state.lines[i].id
+ reading=kind
+ $(kind).textContent='■ Preparing…'
  try{
-  const blob=await request('reference/'+state.lines[i].id,'',true)
+  // Ask for one line at a time so that Stop takes effect between lines.
+  const cues=kind==='section'?sectionCues():[]
+  for(const [n,cue] of cues.entries()){
+   $(kind).textContent='■ Preparing '+(n+1)+' / '+cues.length
+   await post('reference/'+cue.id)
+   if(id!==generation)return
+  }
+  const r=await post((kind==='section'?'section/':'reference/')+key)
+  const blob=await r.blob()
   if(id!==generation)return
-  model.src=URL.createObjectURL(blob)
-  $('reading').textContent='■ Stop reading'
+  if(kind==='section')section=JSON.parse(r.headers.get('X-Cues'))
+  model.src=URL.createObjectURL(blob);setSpeed()
+  $(kind).textContent=kind==='section'?'■ Stop section':'■ Stop reading'
   await model.play()
  }catch(e){if(id===generation){stopReading();$('error').textContent=e.message}}
+}
+$('reading').onclick=()=>listen('reading')
+$('section').onclick=()=>listen('section')
+function navigate(n){
+ const cue=section?.find(c=>c.id===state.lines[n]?.id)
+ if(!cue)return go(n)
+ model.currentTime=cue.start
+ if(model.paused)model.play().catch(()=>{})
+ go(n,false,true)
 }
 for(const el of [$('player'),$('preview')])el.onplay=()=>{
  if(locked){el.pause();return}
@@ -114,7 +163,7 @@ function audition(){
  $('keep').textContent=chosen?'✓ Selected':'Use take'
  off('keep',chosen)
 }
-function go(n,latest=false){
+function go(n,latest=false,listening=false){
  if(n<0||n>=state.lines.length)return
  i=n;localStorage.setItem('cue-'+state.episode,i)
  const {lines,selected}=state,c=lines[i],count=Object.keys(selected).length
@@ -122,10 +171,11 @@ function go(n,latest=false){
  $('bar').max=lines.length;$('bar').value=count
  $('num').textContent='CUE　'+c.id+' / '+lines.length
  $('chapter').textContent=c.chapter
- stopReading();$('error').textContent=''
+ if(!listening)stopReading()
+ $('error').textContent=''
  $('ruby').disabled=!c.ruby
  $('ruby').checked=!!c.ruby&&localStorage.getItem('furigana')==='true'
- off('reading',!!state.voiceError)
+ off('reading',!!state.voiceError);off('section',!!state.voiceError)
  $('hint').textContent=[state.voiceError||state.voice,!c.ruby?'Install requirements.txt for furigana.':''].join(' ')
  showLine()
  $('coach').hidden=!c.takes.length
@@ -136,7 +186,7 @@ function go(n,latest=false){
  lines.forEach((v,j)=>{
   if(v.chapter!==lines[j-1]?.chapter){const h=document.createElement('small');h.textContent=v.chapter;$('list').append(h)}
   const b=document.createElement('button');b.textContent=(selected[v.id]?'✓ ':v.takes.length?'– ':'　')+v.id+'　'+v.text
-  b.onclick=()=>go(j);if(i===j)b.className='here';$('list').append(b)
+  b.onclick=()=>navigate(j);if(i===j)b.className='here';$('list').append(b)
  })
  const here=document.querySelector('.here'),list=$('list')
  if(here.offsetTop-list.offsetTop<list.scrollTop||here.offsetTop-list.offsetTop+here.offsetHeight>list.scrollTop+list.clientHeight)list.scrollTop=here.offsetTop-list.offsetTop-list.clientHeight/2
@@ -197,7 +247,7 @@ async function change(action,body=''){
  try{await request(action+'/'+state.lines[i].id,body);$('out').hidden=true;await refresh()}catch(e){fail(e)}
 }
 $('rec').onclick=record;$('retry').onclick=save
-$('prev').onclick=()=>go(i-1);$('next').onclick=()=>go(i+1)
+$('prev').onclick=()=>navigate(i-1);$('next').onclick=()=>navigate(i+1)
 $('missing').onclick=()=>{for(let k=1;k<=state.lines.length;k++){const j=(i+k)%state.lines.length;if(!state.lines[j].takes.length)return go(j)}}
 $('takes').onchange=audition;$('keep').onclick=()=>change('choose',$('takes').value);$('skip').onclick=()=>change('skip')
 $('mode').onchange=()=>{
@@ -218,8 +268,9 @@ window.onbeforeunload=e=>{if(locked){e.preventDefault();e.returnValue=true}}
 document.onkeydown=e=>{
  if(!state||e.altKey||e.metaKey||e.ctrlKey||['SELECT','AUDIO','INPUT'].includes(e.target.tagName))return
  if(e.code==='Space'){e.preventDefault();if(!e.repeat)record()}
- if(!locked&&['ArrowLeft','ArrowRight'].includes(e.code)){e.preventDefault();go(i+(e.code==='ArrowLeft'?-1:1))}
+ if(!locked&&['ArrowLeft','ArrowRight'].includes(e.code)){e.preventDefault();navigate(i+(e.code==='ArrowLeft'?-1:1))}
 }
 
+if([...$('speed').options].some(o=>o.value===localStorage.getItem('speed')))$('speed').value=localStorage.getItem('speed')
 lock(true);refresh().catch(fail)
 </script></html>

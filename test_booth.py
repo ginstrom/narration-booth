@@ -23,8 +23,10 @@ def server(*args, entry=HERE / 'booth.py', **env):
         try:
             address, folder = process.stdout.readline().strip().split(' ', 1)
             def request(path, body=None):
-                with urlopen(Request(address + path, data=body, headers={'X-Booth': '1'}), timeout=15) as response:
+                with request.open(path, body) as response:
                     return response.read()
+            request.open = lambda path, body=None: urlopen(
+                Request(address + path, data=body, headers={'X-Booth': '1'}), timeout=15)
             yield request, Path(folder)
         finally:
             if process.poll() is None:
