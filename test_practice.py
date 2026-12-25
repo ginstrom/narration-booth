@@ -100,7 +100,59 @@ class PracticeTest(unittest.TestCase):
                         self.assertTrue(response.read().startswith(b'RIFF'))
                         cues = json.loads(response.headers['X-Cues'])
                     self.assertEqual([cue['id'] for cue in cues], expected)
+                for path, ids in (('/repeat/02', ['02']), ('/repeat-section/02', ['01', '02'])):
+                    with request.open(path, b'') as response:
+                        cues = json.loads(response.headers['X-Cues'])
+                        self.assertEqual([cue['id'] for cue in cues], ids)
+                        self.assertTrue(all(cue['end'] > cue['start'] for cue in cues))
+                        self.assertTrue(response.read().endswith(bytes(24000)))
                 self.assertEqual(json.loads(request('/state'))['selected'], {})
+
+    def test_repeat_gives_each_line_a_turn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'line.wav'
+            path.write_bytes(audio())
+            data, cues = japanese.join([('01', '一。', path), ('02', '二', path)], repeat=True)
+            self.assertEqual(cues, [dict(id='01', start=0, end=1),
+                                    dict(id='02', start=3.1, end=4.1)])
+            with wave.open(io.BytesIO(data)) as clip:
+                self.assertEqual(clip.getnframes(), 48000 * 5.6)
+                clip.setpos(48000)
+                self.assertFalse(any(clip.readframes(100800)))
+                self.assertTrue(any(clip.readframes(48000)))
+                self.assertFalse(any(clip.readframes(72000)))
+
+    def test_shadow_is_separate_from_takes(self):
+        stereo = io.BytesIO()
+        frames = b'\x00\x10\x00\xf0' * 48000
+        with wave.open(stereo, 'wb') as clip:
+            clip.setparams((2, 2, 48000, 0, 'NONE', ''))
+            clip.writeframes(frames)
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / 'script.md'
+            script.write_text('## A\n01. 一。\n02. 二。')
+            with server(script) as (request, folder):
+                selected = json.loads(request('/record/01', audio()))
+                request('/compose/Raw', b'')
+                preview = request('/preview.wav')
+                name = json.loads(request('/shadow/01', stereo.getvalue()))['name']
+                for path, body, code in [('/shadow/02', stereo.getvalue(), 400),
+                                         ('/shadow/01', audio(), 422),
+                                         ('/choose/01', name.encode(), 400),
+                                         ('/practice/../preview.wav', None, 404)]:
+                    with self.assertRaises(HTTPError) as error:
+                        request(path, body)
+                    error.exception.close()
+                    self.assertEqual(error.exception.code, code)
+                self.assertEqual(request('/preview.wav'), preview)
+            with server(script) as (request, folder):
+                state = json.loads(request('/state'))
+                self.assertEqual(state['shadows'], [name])
+                self.assertEqual(state['selected'], selected)
+                self.assertEqual(state['lines'][0]['takes'], [selected['01']])
+                with wave.open(io.BytesIO(request('/practice/' + name))) as clip:
+                    self.assertEqual(clip.getnchannels(), 2)
+                    self.assertEqual(clip.readframes(48000), frames)
 
     def test_wrong_take(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -43,6 +43,12 @@ python3 booth.py talk.md --voice ja_bear --open
 
 Click **Play section** to hear every line under the current heading as one piece. The booth follows along, and choosing another line in the section jumps to it. **Loop** repeats the line or section. The speed menu slows the voice without lowering its pitch. The first time through a section, the booth prepares each line and shows its progress.
 
+Check **Repeat gaps** and play a line or section. When you see **Your turn**, say the line you just heard. You get as long as the model took, plus half a second.
+
+To shadow a section, put on headphones so the microphone won’t pick up the model. Click **Shadow section** and start speaking about half a second behind the voice. Once you know the lines, try it again with **Hide text** checked. The booth records one pass at the speed you picked, without repeat gaps. Press Space to finish early. Recording stops after five minutes.
+
+Play it back and you’ll hear the model in your left ear and yourself in your right. The bars show how long each phrase lasted. Click one to listen from there. The booth estimates pauses from the volume, so a breath or a noisy room can throw it off. You’ll find these recordings in `talk.booth/practice/`. They stay out of the preview.
+
 You can also set `BOOTH_VOICE`. The command line wins. For a quick reading on a Mac without the model or the Office Species checkout, use `--voice Kyoko` to run `say`.
 
 For furigana, Light and Drier processing, and the comparison player, run the following from this directory. I tested this with Python 3.14.

@@ -139,7 +139,7 @@ def trim(samples, rate):
     return samples[max(0, loud[0] - margin):loud[-1] + 48 + margin]
 
 
-def join(readings):
+def join(readings, repeat=False):
     """Join (id, text, WAV path) readings. Return the WAV and each line's start in seconds."""
     joined, cues, rate, pause = array('h'), [], None, 0
     for key, text, path in readings:
@@ -149,7 +149,12 @@ def join(readings):
         rate = found
         joined.extend(array('h', bytes(2 * int(rate * pause))))
         cues.append(dict(id=key, start=round(len(joined) / rate, 3)))
-        joined.extend(trim(samples, rate))
+        phrase = trim(samples, rate)
+        joined.extend(phrase)
+        if repeat:
+            cues[-1]['end'] = round(len(joined) / rate, 3)
+            # Include the last turn even when there is no next line.
+            joined.extend(array('h', bytes(2 * (len(phrase) + rate // 2))))
         pause = .6 if text.rstrip('」』）)"”').endswith(('。', '！', '？', '.', '!', '?')) else .35
     buffer = io.BytesIO()
     with wave.open(buffer, 'wb') as out:

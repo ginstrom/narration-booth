@@ -58,6 +58,14 @@ def takes(key):
     return sorted(p.name for p in DATA.glob(f'{key}-*.wav'))
 
 
+def shadows():
+    folder = DATA / 'practice'
+    if folder.is_symlink():
+        return []
+    return sorted((p.name for p in folder.glob('*.wav')
+                   if re.fullmatch(r'\d+-\d+\.wav', p.name) and not p.is_symlink()), reverse=True)
+
+
 def stamp(samples):
     s, ms = divmod(round(samples / 48), 1000)
     m, s = divmod(s, 60)
@@ -136,9 +144,11 @@ class Booth(BaseHTTPRequestHandler):
             return self.reply((HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8')
         if path == '/bear.png' and icon:
             return self.reply(Path(icon).read_bytes(), 'image/png')
+        if path.startswith('/practice/') and path[10:] in shadows():
+            return self.reply((DATA / path[1:]).read_bytes(), 'audio/wav')
         if path == '/state':
             return self.reply(dict(lines=[dict(v, takes=takes(k), ruby=furigana.get(k)) for k,v in lines.items()],
-                                   selected=choices(), episode=episode, title=os.getenv('BOOTH_TITLE', 'Narration booth'),
+                                   selected=choices(), shadows=shadows(), episode=episode, title=os.getenv('BOOTH_TITLE', 'Narration booth'),
                                    voice=voice, voiceError=voice_error, codex=bool(shutil.which("codex")),
                                    icon=bool(icon), folder=str(DATA), processing=bool(render)))
         if re.fullmatch(r'/(?:\d+-\d+\.wav|preview\.wav|preview\.srt|edit\.json)', path):
@@ -170,7 +180,7 @@ class Booth(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed() or self.headers.get('X-Booth') != '1':
             return self.send_error(403)
-        match = re.fullmatch(r'/(reference|section|diagnose)/(\d+)(?:/(\d+-\d+\.wav))?', self.path)
+        match = re.fullmatch(r'/(reference|section|repeat|repeat-section|diagnose)/(\d+)(?:/(\d+-\d+\.wav))?', self.path)
         if match:
             return self.practice(*match.groups())
         with self.lock:
@@ -187,8 +197,10 @@ class Booth(BaseHTTPRequestHandler):
         if voice_error:
             return self.reply(dict(error=voice_error), status=503)
         try:
-            if action == 'section':
-                audio, cues = japanese.join([(k, lines[k]['text'], reading(k)) for k in section(key)])
+            if action in ('section', 'repeat', 'repeat-section'):
+                keys = [key] if action == 'repeat' else section(key)
+                audio, cues = japanese.join([(k, lines[k]['text'], reading(k)) for k in keys],
+                                             repeat=action != 'section')
                 return self.reply(audio, 'audio/wav', X_Cues=json.dumps(cues))
             audio = reading(key)
             if not name:
@@ -217,18 +229,32 @@ class Booth(BaseHTTPRequestHandler):
             return self.reply(dict(count=len(selected), mode=mode))
         action, _, key = self.path[1:].partition('/')
         size = int(self.headers.get('Content-Length', 0))
-        if key not in lines or size > 16_000_000:
+        if key not in lines or not 0 <= size <= 16_000_000:
             return self.send_error(400)
         body = self.rfile.read(size)
-        if action == 'record':
+        if action in ('record', 'shadow'):
+            shadow = action == 'shadow'
+            folder = DATA / 'practice' if shadow else DATA
+            if shadow:
+                if folder.is_symlink() or section(key)[0] != key:
+                    return self.send_error(400)
+                folder.mkdir(exist_ok=True)
             name = f'{key}-{time.time_ns()}.wav'
-            temp = DATA / 'incoming.tmp'
+            temp = folder / 'incoming.tmp'
             result = subprocess.run(['ffmpeg','-v','error','-y','-protocol_whitelist','pipe',
-                '-i','pipe:0','-t','120','-ac','1','-ar','48000','-f','wav',str(temp)], input=body)
+                '-i','pipe:0','-t','310' if shadow else '120',
+                *([] if shadow else ['-ac','1']),'-ar','48000','-f','wav',str(temp)], input=body)
             print('ffmpeg exit_code', result.returncode, flush=True)
             if result.returncode or temp.stat().st_size < 1000:
                 return self.send_error(422)
-            temp.replace(DATA / name)
+            if shadow:
+                with wave.open(str(temp)) as clip:
+                    if clip.getnchannels() != 2:
+                        temp.unlink()
+                        return self.reply(dict(error='Shadowing requires a stereo recording.'), status=422)
+                temp.replace(folder / name)
+                return self.reply(dict(name=name))
+            temp.replace(folder / name)
             selected.setdefault(key, name)
         elif action == 'choose' and body.decode() in takes(key):
             selected[key] = body.decode()
