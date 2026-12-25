@@ -159,4 +159,15 @@ def join(readings):
 
 
 def spoken(tokenizer, text):
-    return ''.join(kana or surface for surface, kana in ruby(tokenizer, text))
+    """Convert kanji to kana for the voice model.
+
+    The model expects a space before a kanji word read は or へ. Without it, the
+    kana sounds like a particle: 見ないで話して comes out as "nai de wa nashite".
+    An honorific お or ご stays attached to its word.
+    """
+    result = ''
+    for surface, kana in ruby(tokenizer, text):
+        if kana.startswith(('は', 'へ')) and result and result[-1] not in 'おご ':
+            result += ' '
+        result += kana or surface
+    return result

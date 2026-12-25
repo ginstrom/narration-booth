@@ -24,6 +24,19 @@ class PracticeTest(unittest.TestCase):
         self.assertIn(('読', 'よ'), result['01'])
         self.assertEqual(''.join(word for word, _ in result['01']), text)
 
+    def test_spoken_particles(self):
+        try:
+            from sudachipy import dictionary
+            tokenizer = dictionary.Dictionary().tokenizer()
+        except ImportError:
+            self.skipTest('Install requirements.txt to test readings')
+        for text, expected in (
+                ('文字を見ないで話してください。', 'もじをみないで はなしてください。'),
+                ('部屋で変な音がした。', 'へやで へんなおとがした。'),
+                ('これからお話しします。', 'これからおはなしします。'),
+                ('今日は寒い。', 'きょうはさむい。')):
+            self.assertEqual(japanese.spoken(tokenizer, text), expected)
+
     def test_cast_and_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'audio'
