@@ -56,11 +56,15 @@ Solo, repeat and shadow recordings each have their own step in the log. When we 
 - Play back any cue from the run, and send weak ones back to practice.
 - Show keywords or notes in place of the script.
 
-### 5. Pronunciation over time
+### 5. Pronunciation over time (done)
 
 - Show the problems that keep coming back.
 - Build short drills from the phrases that went wrong, and test them again days later.
 - Record a fixed set of lines every month as a fair comparison.
+
+**Progress** groups diagnosed solo takes by recording month. Only the latest diagnosis counts, and each issue type counts once per take. The phrase list puts recurring problems first.
+
+Drills come due three days after you record them. Monthly lines come due on the first of the next month. Both keep their own prompts, voice settings, recordings and diagnoses in `exercises/`.
 
 A diagnosis is a model's opinion and can change between runs. Treat something as a pattern only when it appears in several takes.
 

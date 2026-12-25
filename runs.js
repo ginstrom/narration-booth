@@ -5,11 +5,6 @@ function clock(seconds){
  const s=Math.floor(seconds)
  return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')
 }
-function action(label,handler){
- const button=document.createElement('button')
- button.textContent=label;button.onclick=handler
- return button
-}
 function runError(error){$('runError').textContent=error.message}
 function runBusy(value){
  lock(value)

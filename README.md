@@ -98,6 +98,16 @@ Each solo WAV has a JSON file beside it with the date, duration, line, target re
 
 For takes made before the booth kept a log, check the line above the button first. The booth uses the current script and voice for the first diagnosis, then saves them for next time.
 
+### Pronunciation over time
+
+Open **Progress** to see which phrases keep coming up. The table groups solo takes by the month you recorded them. If you ask for a second opinion, only the latest diagnosis counts. Two pitch problems in one take count as one take with a pitch problem. Older takes with no recording date appear under **Undated**.
+
+Click **Add drill** beside a phrase you want to work on. Record it, then come back in three days and try it again. If you want feedback, click **Diagnose take**. The booth uses the phrase on its own for the model reading. A spoken override for the whole line carries over only when you drill the whole line.
+
+For a monthly check, pick a few lines and click **Add monthly line** for each one. Record them before you listen to the model. The same lines come due on the first of each month, even if you’ve edited the manuscript in the meantime.
+
+Click **Recordings** under a drill or monthly line to listen to earlier attempts and read the latest feedback on each one. These recordings stay in `exercises/` with the original prompts and voice settings. They don’t affect the solo counts or your preview.
+
 ## Compare mixes
 
 Once you've picked some takes, run `.venv/bin/python compare.py talk.booth/` to rebuild the three mixes and the player in `talk.booth/comparison/`.

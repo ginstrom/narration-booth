@@ -18,12 +18,18 @@ dialog::backdrop{background:#193b3499}dialog select{max-width:100%}dialog input[
 #runClock{font-size:clamp(20px,4vw,36px);font-variant-numeric:tabular-nums}
 .over,#runError{color:#a0321e}#beginRun,#finishRun{background:#ba412c;color:white}
 #runCues tr{border-bottom:1px solid #dedfd7}
+#progressError{color:#a0321e}#progressDialog tr{border-bottom:1px solid #dedfd7}
+#tasks a,#phrases a{display:inline-block;margin:6px 0}#tasks summary{cursor:pointer}#tasks p{margin:4px 0}
+#progressDialog td{overflow-wrap:anywhere}#compareAudio{display:block;width:100%;position:sticky;top:0;margin:12px 0}
+body.exercise :is(aside,#count,#bar,#openRun,#mix,#section,#sectionPractice button,#sectionPractice small,#keep,#skip,nav,#openProgress,#soloHelp){display:none}
+body.exercise main{grid-template-columns:1fr;max-width:900px}
+body:not(.exercise) #returnProgress{display:none}
 </style>
-<header><img id="icon" hidden alt=""><div><b id="title"></b><br><small>NARRATION BOOTH　/　<span id="episode"></span></small></div><span class="push" id="count"></span><progress id="bar"></progress><select aria-label="Processing for takes and previews" style="color:#193b34" id="mode"><option>Drier</option><option>Light</option><option>Raw</option></select><button id="openRun" style="color:#193b34">Full run</button><button id="mix">Compose preview</button></header>
+<header><img id="icon" hidden alt=""><div><b id="title"></b><br><small>NARRATION BOOTH　/　<span id="episode"></span></small></div><span class="push" id="count"></span><progress id="bar"></progress><select aria-label="Processing for takes and previews" style="color:#193b34" id="mode"><option>Drier</option><option>Light</option><option>Raw</option></select><button id="openProgress" style="color:#193b34">Progress</button><a id="returnProgress" class="push" href="/#progress" style="color:#193b34">← Progress</a><button id="openRun" style="color:#193b34">Full run</button><button id="mix">Compose preview</button></header>
 <main><aside id="list"></aside><section><article>
 <div class="row"><label id="num"></label><span class="push" id="chapter" lang="ja"></span></div>
 <p class="row" id="practice"><button id="reading">▶ Japanese reading</button><button id="section">▶ Play section</button><select id="speed" aria-label="Reading speed"><option value="0.7">0.7×</option><option value="0.8">0.8×</option><option value="0.9">0.9×</option><option value="1" selected>1×</option><option value="1.1">1.1×</option></select><label><input type="checkbox" id="loop"> Loop</label><label><input type="checkbox" id="ruby"> Furigana</label><label><input type="checkbox" id="repeat"> Repeat gaps</label><label><input type="checkbox" id="hide"> Hide text</label><span id="hint"></span></p>
-<div class="row"><button id="shadow">● Shadow section</button><small>Wear headphones · One pass · Up to 5 min</small><strong id="turn" role="status"></strong></div>
+<div class="row" id="sectionPractice"><button id="shadow">● Shadow section</button><small>Wear headphones · One pass · Up to 5 min</small><strong id="turn" role="status"></strong></div>
 <audio id="model"></audio>
 <h1 lang="ja" id="line"></h1><p id="note"></p>
 <div class="row"><button id="rec">●　Record</button><span id="status" role="status"></span><meter min="0" max="1" id="meter" hidden></meter></div>
@@ -46,10 +52,25 @@ You<div class="track" id="mine"></div>
 </div>
 <nav><button id="prev">← Back</button><button id="next">Next →</button><button class="push" id="missing">Next unrecorded</button></nav>
 </article>
-<footer><span id="playback"></span> · Space to record or stop · ← → to navigate · First take selected automatically</footer>
+<footer><span id="playback"></span> · Space to record or stop<span id="soloHelp"> · ← → to navigate · First take selected automatically</span></footer>
 <div id="out" hidden><b id="summary"></b><div class="row"><audio controls id="preview"></audio><a href="/preview.wav" download>WAV</a><a href="/preview.srt" download>Draft SRT</a><a href="/edit.json" download>Edit list</a></div></div>
 <p id="folder"></p>
 </section></main>
+<dialog id="progressDialog">
+<div class="row"><b>Pronunciation over time</b><button class="push" id="closeProgress">Close</button></div>
+<p role="alert" id="progressError"></p>
+<p id="trendNote"></p>
+<div style="overflow:auto"><table id="months"></table></div>
+<div id="phraseList"><h3>Flagged phrases</h3>
+<p>Look for the same issue across several takes. A single flag can be a quirk of the model.</p>
+<table><tbody id="phrases"></tbody></table></div>
+<h3>Drills and monthly comparisons</h3>
+<p>Drills come back in three days. Add lines to your monthly set to practice the same wording with the same voice each month.</p>
+<div class="row"><select id="fixedLine" aria-label="Monthly cue"></select><button id="addMonthly">Add monthly line</button></div>
+<p id="emptyTasks">No exercises yet.</p>
+<audio controls hidden id="compareAudio"></audio>
+<table><tbody id="tasks"></tbody></table>
+</dialog>
 <dialog id="runDialog">
 <div class="row"><b>Full run</b><button class="push" id="runClose">Close</button></div>
 <p role="alert" id="runError"></p>
@@ -70,9 +91,18 @@ You<div class="track" id="mine"></div>
 </div></dialog>
 <script>
 const $=id=>document.getElementById(id)
+function action(label,handler){
+ const button=document.createElement('button')
+ button.textContent=label;button.onclick=handler
+ return button
+}
+const exercise=new URLSearchParams(location.search).get('exercise')?.match(/^\d+$/)?.[0]
+const base=exercise?'/study/'+exercise+'/':'/'
+document.body.classList.toggle('exercise',!!exercise)
+$('returnProgress').onclick=e=>{if(locked)e.preventDefault()}
 let state,i=0,locked=false,recorder,stream,ctx,timer,pending
 async function request(path,body,audio=false,headers={}){
- const r=await fetch('/'+path,body===undefined?{}:{method:'POST',headers:{'X-Booth':'1',...headers},body})
+ const r=await fetch(base+path,body===undefined?{}:{method:'POST',headers:{'X-Booth':'1',...headers},body})
  if(!r.ok && r.headers.get('content-type')==='application/json')throw Error((await r.json()).error)
  if(!r.ok) throw Error('Could not complete '+path+' ('+r.status+'). Check the booth terminal.')
  return audio?r.blob():r.json()
@@ -152,7 +182,7 @@ bindModel()
 function setSpeed(){model.defaultPlaybackRate=model.playbackRate=Number($('speed').value)}
 $('speed').onchange=()=>{localStorage.setItem('speed',$('speed').value);setSpeed()}
 async function post(path){
- const r=await fetch('/'+path,{method:'POST',headers:{'X-Booth':'1'},body:''})
+ const r=await fetch(base+path,{method:'POST',headers:{'X-Booth':'1'},body:''})
  if(!r.ok)throw Error(r.headers.get('content-type')==='application/json'?(await r.json()).error:'Could not play the reading. Check the booth terminal.')
  return r
 }
@@ -216,7 +246,7 @@ function showReport(){
  $('diagnose').disabled||=locked
  $('diagnose').textContent=reports.length?'Diagnose again · Astra 6.3':'Diagnose take · Astra 6.3'
  $('snapshot').textContent=log?[
-  log.recorded?'Solo · '+new Date(log.recorded).toLocaleString():'Older take · '+(reports.length?'Using the script from the first diagnosis':'Using the current script'),
+  log.recorded?(exercise?'Exercise':'Solo')+' · '+new Date(log.recorded).toLocaleString():'Older take · '+(reports.length?'Using the script from the first diagnosis':'Using the current script'),
   log.voice,cue.text,cue.target!==cue.text?cue.target:''
  ].filter(Boolean).join(' · '):''
  $('privacy').textContent=log?.voiceError||(!state.codex?'Install Codex CLI and sign in with ChatGPT for diagnosis.':'Diagnose sends the line shown above, its model reading and this take to OpenAI using your ChatGPT subscription.')
@@ -256,7 +286,7 @@ $('diagnose').onclick=async()=>{
 function audition(){
  const take=$('takes').value
  loadReport(take)
- $('player').src='/'+take+'?mode='+$('mode').value
+ $('player').src=base+take+'?mode='+$('mode').value
  const chosen=state.selected[state.lines[i].id]===take
  $('keep').textContent=chosen?'✓ Selected':'Use take'
  off('keep',chosen)
@@ -278,7 +308,7 @@ function go(n,latest=false,listening=false){
  showLine()
  $('coach').hidden=!c.takes.length
  $('note').textContent=c.note;$('note').hidden=!c.note
- $('status').textContent=c.takes.length?(selected[c.id]?'Saved locally':'Excluded'):'Ready'
+ $('status').textContent=c.takes.length?(exercise||selected[c.id]?'Saved locally':'Excluded'):'Ready'
  $('list').replaceChildren()
  lines.forEach((v,j)=>{
   if(v.chapter!==lines[j-1]?.chapter){const h=document.createElement('small');h.textContent=v.chapter;$('list').append(h)}
@@ -289,7 +319,7 @@ function go(n,latest=false,listening=false){
  if(here.offsetTop-list.offsetTop<list.scrollTop||here.offsetTop-list.offsetTop+here.offsetHeight>list.scrollTop+list.clientHeight)list.scrollTop=here.offsetTop-list.offsetTop-list.clientHeight/2
  $('player').pause();$('preview').pause()
  $('review').hidden=!c.takes.length
- $('takes').replaceChildren(...c.takes.map((t,j)=>new Option('Take '+(j+1)+(selected[c.id]===t?' ✓':''),t)))
+ $('takes').replaceChildren(...c.takes.map((t,j)=>new Option(exercise?new Date(Number(t.slice(3,-4))/1e6).toLocaleString():'Take '+(j+1)+(selected[c.id]===t?' ✓':''),t)))
  if(c.takes.length){$('takes').value=latest?c.takes.at(-1):selected[c.id]||c.takes.at(-1);audition()}
  off('prev',!i);off('next',i===lines.length-1);off('mix',!count);off('skip',!selected[c.id]);off('missing',!lines.some(v=>!v.takes.length))
  if(!listening)showSessions()
@@ -497,5 +527,5 @@ document.onkeydown=e=>{
 }
 
 if([...$('speed').options].some(o=>o.value===localStorage.getItem('speed')))$('speed').value=localStorage.getItem('speed')
-lock(true);refresh().catch(fail)
-</script><script src="/runs.js"></script></html>
+lock(true);const initialLoad=refresh().catch(fail)
+</script><script src="/runs.js"></script><script src="/progress.js"></script></html>

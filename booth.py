@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from tempfile import TemporaryDirectory
 from pathlib import Path
 import asyncio, shutil
-import coach, japanese, shadow, runs
+import coach, japanese, shadow, runs, progress
 import argparse, io, json, os, re, subprocess, time, wave, webbrowser
 
 HERE = Path(__file__).resolve().parent
@@ -60,14 +60,14 @@ def takes(key):
     return sorted(p.name for p in DATA.glob(f'{key}-*.wav'))
 
 
-def solo_log(key, name):
-    path = (DATA / name).with_suffix('.json')
+def take_log(folder, key, name, step):
+    path = (folder / name).with_suffix('.json')
     if path.is_symlink():
         raise ValueError('Invalid practice log path')
     if path.exists():
         log = json.loads(path.read_text(encoding='utf-8'))
         cue = log['cues'][0]
-        if (log['step'] != 'solo' or cue['id'] != key or not isinstance(cue['text'], str)
+        if (log['step'] != step or cue['id'] != key or not isinstance(cue['text'], str)
                 or not isinstance(cue['target'], str) or not isinstance(log['voice'], str)
                 or not isinstance(log['diagnoses'], list)):
             raise ValueError('Invalid practice log')
@@ -76,6 +76,8 @@ def solo_log(key, name):
                 raise ValueError('Invalid diagnosis date')
             coach.validate_report(dict(summary=report['summary'], issues=report['issues']))
         return log
+    if step != 'solo':
+        raise ValueError('Missing exercise log')
     # Older recordings have no snapshot. Keep that distinction even after diagnosis.
     return solo_snapshot(key, recorded=None)
 
@@ -126,8 +128,8 @@ def compose(selected, mode):
         [dict(cue, file=selected.get(k), processing=mode) for k, cue in lines.items()], ensure_ascii=False, indent=2))
 
 
-def processed_take(name, mode):
-    mixes, _, _ = render(DATA, {name.split('-')[0]: name})
+def processed_take(folder, name, mode):
+    mixes, _, _ = render(folder, {name.split('-')[0]: name})
     buffer = io.BytesIO()
     with wave.open(buffer, 'wb') as out:
         out.setparams((1, 2, 48000, 0, 'NONE', ''))
@@ -176,8 +178,15 @@ class Booth(BaseHTTPRequestHandler):
         if not self.allowed():
             return self.send_error(403)
         path, _, query = self.path.partition('?')
-        if path == '/runs.js':
-            return self.reply((HERE / 'runs.js').read_bytes(), 'text/javascript; charset=utf-8')
+        if path == '/progress':
+            try:
+                return self.reply(dict(progress.trends(DATA), exercises=list(progress.exercises(DATA / 'exercises'))))
+            except (OSError, ValueError, KeyError, TypeError):
+                return self.reply(dict(error='Could not read the exercise folder.'), status=422)
+        if match := re.fullmatch(r'/study/(\d+)/(.+)', path):
+            return self.study(*match.groups(), query=query)
+        if path in ('/runs.js', '/progress.js'):
+            return self.reply((HERE / path[1:]).read_bytes(), 'text/javascript; charset=utf-8')
         if path == '/':
             return self.reply((HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8')
         if path == '/bear.png' and icon:
@@ -198,11 +207,7 @@ class Booth(BaseHTTPRequestHandler):
             name, key = match.groups()
             if key not in lines or name not in takes(key) or (DATA / name).is_symlink():
                 return self.send_error(404)
-            try:
-                log = solo_log(key, name)
-                return self.reply(dict(log, voiceError=japanese.voice_error(log['voice'])))
-            except (ValueError, OSError, KeyError, IndexError, TypeError):
-                return self.reply(dict(error='Could not read the practice log for this take.'), status=422)
+            return self.read_log(DATA, key, name, 'solo')
         if path == '/runs':
             folder = DATA / 'runs'
             return self.reply([] if folder.is_symlink() else sorted(
@@ -222,6 +227,56 @@ class Booth(BaseHTTPRequestHandler):
             if file.is_file():
                 return self.reply(file.read_bytes(), 'audio/wav' if path.endswith('.wav') else 'text/plain; charset=utf-8')
         self.send_error(404)
+
+    def study(self, ident, route, query=None):
+        folder = DATA / 'exercises' / ident
+        try:
+            prompt = progress.exercise(folder)
+        except (ValueError, OSError):
+            return self.send_error(404)
+        key = '01'
+        cue = dict(id=key, text=prompt['text'], spoken=prompt['target'], note=prompt['note'],
+                   chapter='Monthly comparison' if prompt['step'] == 'monthly' else prompt['source'])
+        names = sorted(p.name for p in folder.glob('01-*.wav')
+                       if re.fullmatch(r'01-\d+\.wav', p.name) and not p.is_symlink())
+        if query is not None:
+            if route == 'state':
+                return self.reply(dict(lines=[dict(cue, takes=names, ruby=japanese.readings({key: cue}).get(key))],
+                                       selected={}, shadows=[], episode=episode + ' · ' + prompt['step'],
+                                       title=cue['chapter'], voice=prompt['voice'],
+                                       voiceError=japanese.voice_error(prompt['voice']),
+                                       codex=bool(shutil.which('codex')), icon=bool(icon),
+                                       folder=str(folder), processing=bool(render)))
+            if route in names:
+                if not re.fullmatch(r'mode=(Raw|Drier|Light)', query):
+                    return self.send_error(400)
+                return self.audition(folder / route, query[5:])
+            if route.startswith('log/') and route[4:] in names:
+                return self.read_log(folder, key, route[4:], prompt['step'])
+        elif route in ('reference/01', 'repeat/01'):
+            try:
+                if error := japanese.voice_error(prompt['voice']):
+                    return self.reply(dict(error=error), status=503)
+                audio = japanese.reference(DATA, prompt['target'], prompt['voice'])
+                if route == 'repeat/01':
+                    data, cues = japanese.join([(key, cue['text'], audio)], repeat=True)
+                    return self.reply(data, 'audio/wav', X_Cues=json.dumps(cues))
+                return self.reply(audio.read_bytes(), 'audio/wav')
+            except (OSError, subprocess.SubprocessError, RuntimeError, KeyError):
+                return self.reply(dict(error='Could not render this exercise.'), status=503)
+        elif route == 'record/01':
+            with self.lock:
+                return self.save(folder, prompt)
+        elif route.startswith('diagnose/01/') and (name := route.removeprefix('diagnose/01/')) in names:
+            return self.diagnose(key, name, folder, prompt['step'])
+        return self.send_error(404)
+
+    def read_log(self, folder, key, name, step):
+        try:
+            log = take_log(folder, key, name, step)
+            return self.reply(dict(log, voiceError=japanese.voice_error(log['voice'])))
+        except (ValueError, OSError, KeyError, IndexError, TypeError):
+            return self.reply(dict(error='Could not read the practice log for this take.'), status=422)
 
     def run_review(self, name, part, mark=False):
         folder = DATA / 'runs'
@@ -271,7 +326,7 @@ class Booth(BaseHTTPRequestHandler):
                     out.writeframes(process_shadow(file, mode).tobytes())
                 audio = buffer.getvalue()
             else:
-                audio = processed_take(file.name, mode)
+                audio = processed_take(file.parent, file.name, mode)
         except (ValueError, AssertionError) as error:
             print('Could not process', file.name, error, flush=True)
             return self.send_error(422)
@@ -282,6 +337,18 @@ class Booth(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed() or self.headers.get('X-Booth') != '1':
             return self.send_error(403)
+        if match := re.fullmatch(r'/study/(\d+)/(.+)', self.path):
+            return self.study(*match.groups())
+        if self.path == '/exercises':
+            size = int(self.headers.get('Content-Length', 0))
+            if not 0 < size <= 64000:
+                return self.send_error(400)
+            try:
+                with self.lock:
+                    ident = progress.add(DATA, lines, voice, json.loads(self.rfile.read(size)))
+                return self.reply(dict(id=ident))
+            except (OSError, ValueError, KeyError, TypeError):
+                return self.reply(dict(error='Could not add the exercise. Refresh and try again.'), status=422)
         match = re.fullmatch(r'/(reference|section|repeat|repeat-section|diagnose)/(\d+)(?:/(\d+-\d+\.wav))?', self.path)
         if match:
             return self.practice(*match.groups())
@@ -297,7 +364,7 @@ class Booth(BaseHTTPRequestHandler):
         if name and (name not in takes(key) or (DATA / name).is_symlink()):
             return self.send_error(400)
         if name:
-            return self.diagnose(key, name)
+            return self.diagnose(key, name, DATA, 'solo')
         if voice_error:
             return self.reply(dict(error=voice_error), status=503)
         try:
@@ -314,12 +381,12 @@ class Booth(BaseHTTPRequestHandler):
         except (OSError, subprocess.SubprocessError, RuntimeError, KeyError):
             return self.reply(dict(error='Could not render the reading. Check the booth terminal for details.'), status=503)
 
-    def diagnose(self, key, name):
+    def diagnose(self, key, name, folder, step):
         if not self.diagnosing.acquire(blocking=False):
             return self.reply(dict(error='A diagnosis is already running.'), status=409)
         try:
             try:
-                log = solo_log(key, name)
+                log = take_log(folder, key, name, step)
             except (ValueError, OSError, KeyError, IndexError, TypeError):
                 return self.reply(dict(error='Could not read the practice log for this take.'), status=422)
             cue = log['cues'][0]
@@ -330,7 +397,7 @@ class Booth(BaseHTTPRequestHandler):
             except (OSError, subprocess.SubprocessError, RuntimeError, KeyError):
                 return self.reply(dict(error='Could not render the saved reading.'), status=503)
             try:
-                result = asyncio.run(coach.diagnose(cue['text'], audio, DATA / name))
+                result = asyncio.run(coach.diagnose(cue['text'], audio, folder / name))
             except asyncio.TimeoutError:
                 return self.reply(dict(error='Astra timed out. Try again.'), status=504)
             except (RuntimeError, OSError, ValueError, KeyError) as error:
@@ -338,14 +405,14 @@ class Booth(BaseHTTPRequestHandler):
             log['diagnoses'].append(dict(result, model=coach.MODEL,
                                          diagnosed=datetime.now(timezone.utc).isoformat()))
             try:
-                write_log(DATA / name, log)
+                write_log(folder / name, log)
             except OSError:
                 return self.reply(dict(error='Could not save the diagnosis. Check the booth folder.'), status=500)
             return self.reply(log)
         finally:
             self.diagnosing.release()
 
-    def save(self):
+    def save(self, exercise_folder=None, prompt=None):
         if self.path == '/runs':
             folder = DATA / 'runs'
             size = int(self.headers.get('Content-Length', 0))
@@ -357,21 +424,21 @@ class Booth(BaseHTTPRequestHandler):
                 return self.reply(dict(error='Invalid run audio or cue times.'), status=422)
         if match := re.fullmatch(r'/runs/(\d+)/(\d+)', self.path):
             return self.run_review(*match.groups(), mark=True)
-        selected = choices()
+        selected = {} if prompt else choices()
         if self.path in ('/compose', '/compose/Drier', '/compose/Light', '/compose/Raw') and selected:
             mode = self.path.split('/')[-1] if self.path != '/compose' else ('Drier' if render else 'Raw')
             if not render and mode != 'Raw':
                 return self.send_error(503)
             compose(selected, mode)
             return self.reply(dict(count=len(selected), mode=mode))
-        action, _, key = self.path[1:].partition('/')
+        action, _, key = ('record', '', '01') if prompt else self.path[1:].partition('/')
         size = int(self.headers.get('Content-Length', 0))
-        if key not in lines or not 0 <= size <= 16_000_000:
+        if (not prompt and key not in lines) or not 0 <= size <= 16_000_000:
             return self.send_error(400)
         body = self.rfile.read(size)
         if action in ('record', 'shadow'):
             practice = action == 'shadow'
-            folder = DATA / 'practice' if practice else DATA
+            folder = DATA / 'practice' if practice else (exercise_folder or DATA)
             if practice:
                 if folder.is_symlink() or section(key)[0] != key:
                     return self.send_error(400)
@@ -385,6 +452,8 @@ class Booth(BaseHTTPRequestHandler):
                 folder.mkdir(exist_ok=True)
             name = f'{key}-{time.time_ns()}.wav'
             temp = folder / 'incoming.tmp'
+            if temp.is_symlink():
+                return self.send_error(400)
             result = subprocess.run(['ffmpeg','-v','error','-y','-protocol_whitelist','pipe',
                 '-i','pipe:0','-t','310' if practice else '120',
                 *([] if practice else ['-ac','1']),'-ar','48000','-f','wav',str(temp)], input=body)
@@ -401,7 +470,13 @@ class Booth(BaseHTTPRequestHandler):
                 metadata.write_text(json.dumps(details, ensure_ascii=False, indent=2))
                 temp.replace(folder / name)
                 return self.reply(dict(name=name))
-            log = solo_snapshot(key, datetime.now(timezone.utc).isoformat())
+            recorded = datetime.now(timezone.utc).isoformat()
+            if prompt:
+                cue = dict(id=key, text=prompt['text'], target=prompt['target'])
+                log = dict(step=prompt['step'], recorded=recorded, voice=prompt['voice'],
+                           speed=1, cues=[cue], diagnoses=[])
+            else:
+                log = solo_snapshot(key, recorded)
             with wave.open(str(temp)) as clip:
                 log['duration'] = clip.getnframes() / clip.getframerate()
             try:
@@ -409,6 +484,8 @@ class Booth(BaseHTTPRequestHandler):
             except OSError:
                 return self.reply(dict(error='Could not save the practice log. Check the booth folder.'), status=500)
             temp.replace(folder / name)
+            if prompt:
+                return self.reply(dict(name=name))
             selected.setdefault(key, name)
         elif action == 'choose' and body.decode() in takes(key):
             selected[key] = body.decode()
