@@ -3,12 +3,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from pathlib import Path
 import asyncio, shutil
-import coach, japanese
+import coach, japanese, shadow
 import argparse, io, json, os, re, subprocess, time, wave, webbrowser
 
 HERE = Path(__file__).resolve().parent
 try:
-    from compare import render
+    from compare import render, process_shadow
 except ImportError:
     render = None
 
@@ -144,8 +144,18 @@ class Booth(BaseHTTPRequestHandler):
             return self.reply((HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8')
         if path == '/bear.png' and icon:
             return self.reply(Path(icon).read_bytes(), 'image/png')
-        if path.startswith('/practice/') and path[10:] in shadows():
-            return self.reply((DATA / path[1:]).read_bytes(), 'audio/wav')
+        if match := re.fullmatch(r'/practice/(\d+-\d+)\.(wav|json)', path):
+            if match[1] + '.wav' not in shadows():
+                return self.send_error(404)
+            file = DATA / path[1:]
+            if match[2] == 'json':
+                if file.is_symlink():
+                    return self.send_error(404)
+                # Old stereo recordings predate the timing report.
+                return self.reply(file.read_bytes() if file.is_file() else shadow.report(file.with_suffix('.wav')))
+            if query and not re.fullmatch(r'mode=(Raw|Light|Drier)', query):
+                return self.send_error(400)
+            return self.audition(file, query[5:] or 'Raw', practice=True)
         if path == '/state':
             return self.reply(dict(lines=[dict(v, takes=takes(k), ruby=furigana.get(k)) for k,v in lines.items()],
                                    selected=choices(), shadows=shadows(), episode=episode, title=os.getenv('BOOTH_TITLE', 'Narration booth'),
@@ -159,7 +169,7 @@ class Booth(BaseHTTPRequestHandler):
                 return self.reply(file.read_bytes(), 'audio/wav' if path.endswith('.wav') else 'text/plain; charset=utf-8')
         self.send_error(404)
 
-    def audition(self, file, mode):
+    def audition(self, file, mode, practice=False):
         if mode not in ('Drier', 'Light', 'Raw') or not re.fullmatch(r'\d+-\d+\.wav', file.name):
             return self.send_error(400)
         if not file.is_file():
@@ -169,7 +179,14 @@ class Booth(BaseHTTPRequestHandler):
         if not render:
             return self.send_error(503)
         try:
-            audio = processed_take(file.name, mode)
+            if practice:
+                buffer = io.BytesIO()
+                with wave.open(buffer, 'wb') as out:
+                    out.setparams((2, 2, 48000, 0, 'NONE', ''))
+                    out.writeframes(process_shadow(file, mode).tobytes())
+                audio = buffer.getvalue()
+            else:
+                audio = processed_take(file.name, mode)
         except (ValueError, AssertionError) as error:
             print('Could not process', file.name, error, flush=True)
             return self.send_error(422)
@@ -187,6 +204,7 @@ class Booth(BaseHTTPRequestHandler):
             self.save()
 
     diagnosing = Lock()
+    prepared = {}  # Immutable manuscript and voice for the lifetime of this server.
 
     def practice(self, action, key, name):
         if key not in lines or (action == 'diagnose') != bool(name):
@@ -201,6 +219,9 @@ class Booth(BaseHTTPRequestHandler):
                 keys = [key] if action == 'repeat' else section(key)
                 audio, cues = japanese.join([(k, lines[k]['text'], reading(k)) for k in keys],
                                              repeat=action != 'section')
+                if action != 'repeat':
+                    step = 'shadow' if action == 'section' else 'repeat'
+                    self.prepared[keys[0], step] = cues
                 return self.reply(audio, 'audio/wav', X_Cues=json.dumps(cues))
             audio = reading(key)
             if not name:
@@ -233,25 +254,35 @@ class Booth(BaseHTTPRequestHandler):
             return self.send_error(400)
         body = self.rfile.read(size)
         if action in ('record', 'shadow'):
-            shadow = action == 'shadow'
-            folder = DATA / 'practice' if shadow else DATA
-            if shadow:
+            practice = action == 'shadow'
+            folder = DATA / 'practice' if practice else DATA
+            if practice:
                 if folder.is_symlink() or section(key)[0] != key:
                     return self.send_error(400)
+                step = self.headers.get('X-Step', 'shadow')
+                speed = self.headers.get('X-Speed', '1')
+                if step not in ('repeat', 'shadow') or speed not in ('0.7', '0.8', '0.9', '1', '1.1'):
+                    return self.send_error(400)
+                timings = self.prepared.get((key, step), [])
+                if 'X-Step' in self.headers and not timings:
+                    return self.reply(dict(error='The section has not been prepared.'), status=409)
                 folder.mkdir(exist_ok=True)
             name = f'{key}-{time.time_ns()}.wav'
             temp = folder / 'incoming.tmp'
             result = subprocess.run(['ffmpeg','-v','error','-y','-protocol_whitelist','pipe',
-                '-i','pipe:0','-t','310' if shadow else '120',
-                *([] if shadow else ['-ac','1']),'-ar','48000','-f','wav',str(temp)], input=body)
+                '-i','pipe:0','-t','310' if practice else '120',
+                *([] if practice else ['-ac','1']),'-ar','48000','-f','wav',str(temp)], input=body)
             print('ffmpeg exit_code', result.returncode, flush=True)
             if result.returncode or temp.stat().st_size < 1000:
                 return self.send_error(422)
-            if shadow:
-                with wave.open(str(temp)) as clip:
-                    if clip.getnchannels() != 2:
-                        temp.unlink()
-                        return self.reply(dict(error='Shadowing requires a stereo recording.'), status=422)
+            if practice:
+                try:
+                    details = shadow.report(temp, timings, lines, voice, float(speed), step)
+                except (ValueError, wave.Error) as error:
+                    temp.unlink()
+                    return self.reply(dict(error=str(error)), status=422)
+                metadata = (folder / name).with_suffix('.json')
+                metadata.write_text(json.dumps(details, ensure_ascii=False, indent=2))
                 temp.replace(folder / name)
                 return self.reply(dict(name=name))
             temp.replace(folder / name)

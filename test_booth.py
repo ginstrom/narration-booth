@@ -22,11 +22,11 @@ def server(*args, entry=HERE / 'booth.py', **env):
                           stdout=subprocess.PIPE, text=True) as process:
         try:
             address, folder = process.stdout.readline().strip().split(' ', 1)
-            def request(path, body=None):
-                with request.open(path, body) as response:
+            def request(path, body=None, headers=None):
+                with request.open(path, body, headers) as response:
                     return response.read()
-            request.open = lambda path, body=None: urlopen(
-                Request(address + path, data=body, headers={'X-Booth': '1'}), timeout=15)
+            request.open = lambda path, body=None, headers=None: urlopen(
+                Request(address + path, data=body, headers={'X-Booth': '1', **(headers or {})}), timeout=15)
             yield request, Path(folder)
         finally:
             if process.poll() is None:

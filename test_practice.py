@@ -69,6 +69,19 @@ class PracticeTest(unittest.TestCase):
                 clip.write_bytes(b'second')
                 self.assertNotEqual(first, japanese.reference(root, 'きょう', 'ja_bobcat-a'))
                 self.assertEqual(run.call_count, 3)
+                # Unrelated module edits must not invalidate every cached line.
+                edited = root / 'japanese.py'
+                edited.write_text(Path(japanese.__file__).read_text() + '\n# Playback change\n')
+                with patch.object(japanese, '__file__', str(edited)):
+                    cached = japanese.reference(root, 'きょう', 'ja_bobcat-a')
+                    self.assertEqual(run.call_count, 3)
+
+                def new_conversion(tokenizer, text):
+                    return text
+
+                with patch.object(japanese, 'spoken', new_conversion):
+                    self.assertNotEqual(cached, japanese.reference(root, 'きょう', 'ja_bobcat-a'))
+                    self.assertEqual(run.call_count, 4)
 
     def test_join(self):
         # The model voices are 24-bit and macOS speech is 16-bit. Both must work.

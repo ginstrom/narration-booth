@@ -1,6 +1,7 @@
 """Local reading aids for Japanese cues."""
 from array import array
 import hashlib
+import inspect
 import io
 import os
 import shutil
@@ -92,8 +93,12 @@ def reference(data, text, voice):
     if voice.startswith('ja_'):
         root = office_audio()
         clip = root / cast(root)[voice]['clips']['neutral']
-        for file in (root / 'audio.toml', root / 'voices.toml', clip, RENDERER, Path(__file__)):
+        for file in (root / 'audio.toml', root / 'voices.toml', clip, RENDERER):
             digest.update(file.read_bytes())
+        # The renderer runs Sudachi in its own uv environment. Only these two
+        # functions affect its input, not the section playback or cache code.
+        for convert in (ruby, spoken):
+            digest.update(inspect.getsource(convert).encode())
     key = digest.hexdigest()
     audio = cache / (key + '.wav')
     with speech_lock:
@@ -151,8 +156,8 @@ def join(readings, repeat=False):
         cues.append(dict(id=key, start=round(len(joined) / rate, 3)))
         phrase = trim(samples, rate)
         joined.extend(phrase)
+        cues[-1]['end'] = round(len(joined) / rate, 3)
         if repeat:
-            cues[-1]['end'] = round(len(joined) / rate, 3)
             # Include the last turn even when there is no next line.
             joined.extend(array('h', bytes(2 * (len(phrase) + rate // 2))))
         pause = .6 if text.rstrip('」』）)"”').endswith(('。', '！', '？', '.', '!', '?')) else .35

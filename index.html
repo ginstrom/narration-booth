@@ -4,11 +4,14 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f5f2e9;color:#243e37;font:15px system-ui}header,footer,.row,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{background:#193b34;color:#fff9e7;padding:15px 5vw}img{image-rendering:pixelated}b{font-size:19px}small,label{font-size:12px;letter-spacing:.06em;font-weight:650}main{max-width:1180px;margin:4vh auto;padding:0 24px;display:grid;grid-template-columns:260px 1fr;gap:32px}aside{max-height:76vh;overflow:auto}button,select,a{font:inherit;color:inherit;cursor:pointer;border-radius:10px;background:white;border:1px solid #d3d9cf;padding:10px 15px;text-decoration:none}button:hover,a:hover{background:#e5eee2}button:disabled,select:disabled{opacity:.5;cursor:default}aside button{background:none;width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;border:0;padding:9px}aside .here{background:#d1e5d5;font-weight:bold}aside small{display:block;margin:15px 10px 6px}article{background:#fffefa;border:1px solid #dfe0d4;border-radius:20px;padding:clamp(18px,3vw,42px);box-shadow:0 4px 0 #e6e4da}section{min-width:0}h1{font:600 clamp(24px,2.65vw,38px)/1.8 system-ui;min-height:5.5em;letter-spacing:.03em;margin:26px 0;text-wrap:pretty}p{line-height:1.6;color:#566b60}#note{border-left:3px solid #dfa942;padding-left:14px}#rec{background:#ba412c;color:white;font-weight:bold;border:0;padding:15px 26px}#rec.live{background:#862417}#mix{background:#ffda80;color:#233f33;font-weight:bold;border:none}#status{font-variant-numeric:tabular-nums}nav{border-top:1px solid #dedfd7;margin-top:24px;padding-top:18px}audio{max-width:100%;height:42px;flex:1;min-width:180px}.push{margin-left:auto}progress{accent-color:#e9bf57;max-width:22vw}footer{margin:20px 0;font-size:13px}#folder{overflow-wrap:anywhere;font:12px monospace}#out{margin-top:16px}#error{color:#a0321e} [hidden]{display:none!important}
 rt{font-size:.48em;color:#476956}#reading,#section{background:#e5eee2}#feedback{white-space:pre-wrap;overflow-wrap:anywhere;border-left:3px solid #76a58a;padding-left:14px}#practice,#privacy{font-size:13px}#coach{margin-top:16px}input{accent-color:#193b34}
-body.blind :is(#line,#note,#chapter,#feedback,aside){visibility:hidden}
+body.blind :is(#line,#note,#chapter,#feedback,aside,.savedLine){visibility:hidden}
 #shadowReview{border-top:1px solid #dedfd7;margin-top:20px;padding-top:14px;font-size:13px}
 .track{position:relative;height:24px;background:#edece4;border-radius:4px;margin:5px 0}
 .track button{position:absolute;height:100%;padding:0;border:none;border-radius:3px;background:#48795f;color:white;font-size:11px;overflow:hidden}
 #mine button{background:#a65037}
+#comparison{margin-top:12px;overflow:auto}table{border-collapse:collapse;width:100%;text-align:left}
+td,th{padding:6px 4px}td button{padding:5px 8px;white-space:nowrap}
+.savedLine{border-bottom:1px solid #dedfd7;color:#566b60;padding-bottom:10px}
 @media(max-width:760px){main{grid-template-columns:1fr;margin:16px auto;padding:0 12px;gap:12px}aside{max-height:145px;order:2}h1{min-height:0}header{padding:10px}progress{display:none}}
 </style>
 <header><img id="icon" hidden alt=""><div><b id="title"></b><br><small>NARRATION BOOTH　/　<span id="episode"></span></small></div><span class="push" id="count"></span><progress id="bar"></progress><select aria-label="Processing for takes and previews" style="color:#193b34" id="mode"><option>Drier</option><option>Light</option><option>Raw</option></select><button id="mix">Compose preview</button></header>
@@ -26,11 +29,13 @@ body.blind :is(#line,#note,#chapter,#feedback,aside){visibility:hidden}
 <p id="privacy"></p><p role="status" id="feedback" hidden></p>
 </div>
 <div id="shadowReview" hidden>
-<div class="row"><select id="sessions" aria-label="Shadow recording"></select><audio controls id="duet"></audio></div>
+<div class="row"><select id="sessions" aria-label="Practice recording"></select><audio controls id="duet"></audio></div>
 <p>Model on the left, you on the right. Click a phrase to hear it. Gaps show estimated pauses.</p>
 Model<div class="track" id="theirs"></div>
 You<div class="track" id="mine"></div>
 <span id="timing" role="status"></span>
+<div id="comparison" hidden><table><thead><tr><th>Cue</th><th>Model · pauses</th><th>You · pauses</th><th>Comparison</th></tr></thead>
+<tbody id="measurements"></tbody></table></div>
 </div>
 <nav><button id="prev">← Back</button><button id="next">Next →</button><button class="push" id="missing">Next unrecorded</button></nav>
 </article>
@@ -41,8 +46,8 @@ You<div class="track" id="mine"></div>
 <script>
 const $=id=>document.getElementById(id)
 let state,i=0,locked=false,recorder,stream,ctx,timer,pending
-async function request(path,body,audio=false){
- const r=await fetch('/'+path,body===undefined?{}:{method:'POST',headers:{'X-Booth':'1'},body})
+async function request(path,body,audio=false,headers={}){
+ const r=await fetch('/'+path,body===undefined?{}:{method:'POST',headers:{'X-Booth':'1',...headers},body})
  if(!r.ok && r.headers.get('content-type')==='application/json')throw Error((await r.json()).error)
  if(!r.ok) throw Error('Could not complete '+path+' ('+r.status+'). Check the booth terminal.')
  return audio?r.blob():r.json()
@@ -67,8 +72,11 @@ function showLine(){
 }
 $('ruby').onchange=()=>{localStorage.setItem('furigana',$('ruby').checked);showLine()}
 $('hide').onchange=()=>document.body.classList.toggle('blind',$('hide').checked)
-$('repeat').onchange=stopReading
-let model=$('model'),shadowKey='',tailTimer
+$('repeat').onchange=()=>{
+ labels.shadow=$('repeat').checked?'● Record repeats':'● Shadow section'
+ stopReading()
+}
+let model=$('model'),shadowKey='',practiceHeaders,tailTimer
 function pausePlayers(){
  for(const id of ['player','preview','duet'])$(id).pause()
 }
@@ -94,7 +102,7 @@ function sectionCues(){
 function follow(){
  if(!section||model.seeking||(locked&&!shadowKey))return
  const cue=section.findLast(c=>c.start<=model.currentTime)||section[0]
- $('turn').textContent=cue.end===undefined?'':model.currentTime>=cue.end?'Your turn':'Listen'
+ $('turn').textContent=!$('repeat').checked?'':model.currentTime>=cue.end?'Your turn':'Listen'
  if(cue.id!==state.lines[i].id)go(state.lines.findIndex(v=>v.id===cue.id),false,true)
 }
 function finishReading(){
@@ -129,7 +137,7 @@ async function listen(kind){
  if(stopping)return
  pausePlayers();$('error').textContent=''
  const id=generation,key=state.lines[i].id
- const whole=kind!=='reading',repeat=kind!=='shadow'&&$('repeat').checked
+ const whole=kind!=='reading',repeat=$('repeat').checked
  $('repeat').disabled=kind==='shadow'
  reading=kind
  $(kind).textContent='■ Preparing…'
@@ -147,7 +155,10 @@ async function listen(kind){
   if(id!==generation)return
   if(whole||repeat)section=JSON.parse(r.headers.get('X-Cues'))
   model.src=URL.createObjectURL(blob);setSpeed()
-  if(kind==='shadow')return record(section[0].id)
+  if(kind==='shadow'){
+   practiceHeaders={'X-Step':repeat?'repeat':'shadow','X-Speed':$('speed').value}
+   return record(section[0].id)
+  }
   $(kind).textContent=kind==='section'?'■ Stop section':'■ Stop reading'
   await model.play()
  }catch(e){if(id===generation){stopReading();$('error').textContent=e.message}}
@@ -240,27 +251,8 @@ function showSessions(){
  $('shadowReview').hidden=!names.length
  const menu=$('sessions')
  if(menu.options.length===names.length&&menu.options[0]?.value===names[0])return
- menu.replaceChildren(...names.map((name,j)=>new Option('Shadow '+(names.length-j),name)))
+ menu.replaceChildren(...names.map((name,j)=>new Option('Practice '+(names.length-j),name)))
  reviewShadow()
-}
-// Estimate speech in 20 ms windows. Bridge short breaks inside a phrase.
-function phrases(samples,rate){
- const step=Math.round(rate*.02),levels=[]
- let peak=0
- for(let i=0;i<samples.length;i+=step){
-  let energy=0
-  for(let j=i;j<Math.min(i+step,samples.length);j++)energy+=samples[j]**2
-  const level=Math.sqrt(energy/step)
-  levels.push(level);peak=Math.max(peak,level)
- }
- const spans=[]
- for(const [i,level] of levels.entries()){
-  if(level<Math.max(.003,peak*.07))continue
-  const last=spans.at(-1)
-  if(!last||i-last.end>=15)spans.push({start:i,end:i+1})
-  else last.end=i+1
- }
- return spans.filter(s=>s.end-s.start>=5).map(s=>[s.start*.02,s.end*.02])
 }
 function drawTrack(id,spans,duration){
  const track=$(id)
@@ -280,30 +272,68 @@ function drawTrack(id,spans,duration){
  }
 }
 function failPlayback(e){$('error').textContent=e.message}
+function showComparison(report){
+ drawTrack('theirs',report.model,report.duration)
+ drawTrack('mine',report.mic,report.duration)
+ if(!report.step){
+  $('timing').textContent='This recording predates saved cue timings.'
+  return
+ }
+ const {step,lag,cues,lines,voice,speed,recorded}=report
+ const info=[step==='repeat'?'Repeat':'Shadow',voice,speed+'×',new Date(recorded).toLocaleString()]
+ if(step==='shadow'){
+  if(lag===null)info.push('Could not estimate lag.')
+  else if(lag<.1)info.push('Almost simultaneous. The mic may have picked up the model. Try headphones.')
+  else info.push('About '+lag.toFixed(2)+' s behind the model')
+ }
+ $('timing').textContent=info.join(' · ')
+ const duration=m=>m?m.seconds.toFixed(2)+' s · '+m.pauses:'—'
+ for(const [i,{id,model,you}] of lines.entries()){
+  const cue=cues[i],notes=[]
+  if(!model)notes.push('No model detected')
+  else if(!you)notes.push('No response detected')
+  else{
+   const diff=Math.round(100*(you.seconds/model.seconds-1))
+   if(Math.abs(diff)>=5)notes.push(Math.abs(diff)+'% '+(diff>0?'longer':'shorter'))
+   if(you.pauses!==model.pauses)notes.push(you.pauses>model.pauses?'more pauses':'fewer pauses')
+  }
+  const row=$('measurements').insertRow(),button=document.createElement('button')
+  button.textContent='▶ '+id;button.disabled=locked
+  button.onclick=()=>{
+   $('duet').currentTime=Math.max(0,cue.start-.1)
+   $('duet').play().catch(failPlayback)
+  }
+  row.insertCell().append(button)
+  row.insertCell().textContent=duration(model)
+  row.insertCell().textContent=duration(you)
+  row.insertCell().textContent=notes.join(', ')||'Similar timing'
+  const text=$('measurements').insertRow().insertCell()
+  text.colSpan=4;text.lang='ja';text.className='savedLine';text.textContent=cue.text
+ }
+ $('comparison').hidden=!lines.length
+}
 let reviewId=0
-async function reviewShadow(){
+async function reviewShadow(resume=false){
  const id=++reviewId
  const name=$('sessions').value,player=$('duet')
+ const position=resume?player.currentTime:0
  player.pause()
  if(player.hasAttribute('src')){URL.revokeObjectURL(player.src);player.removeAttribute('src');player.load()}
  $('theirs').replaceChildren();$('mine').replaceChildren();$('timing').textContent=''
+ $('measurements').replaceChildren();$('comparison').hidden=true
  if(!name)return
  try{
-  const blob=await request('practice/'+name,undefined,true)
+  const [blob,report]=await Promise.all([
+   request('practice/'+name+'?mode='+$('mode').value,undefined,true),
+   request('practice/'+name.replace('.wav','.json'))
+  ])
   if(id!==reviewId)return
   player.src=URL.createObjectURL(blob)
-  const audio=await new OfflineAudioContext(2,1,16000).decodeAudioData(await blob.arrayBuffer())
-  if(id!==reviewId)return
-  const [modelSpans,mySpans]=[0,1].map(ch=>phrases(audio.getChannelData(ch),audio.sampleRate))
-  drawTrack('theirs',modelSpans,audio.duration)
-  drawTrack('mine',mySpans,audio.duration)
-  if(modelSpans.length&&mySpans.length){
-   const lag=mySpans[0][0]-modelSpans[0][0]
-   $('timing').textContent='Your first phrase starts '+Math.abs(lag).toFixed(2)+' s '+(lag<0?'before':'after')+' the model.'
-  }
+  showComparison(report)
+  if(resume){player.currentTime=position;player.play().catch(failPlayback)}
  }catch(e){if(id===reviewId)$('timing').textContent=e.message}
 }
-$('sessions').onchange=reviewShadow
+$('sessions').onchange=()=>reviewShadow()
 async function refresh(latest=false){
  const opening=!state
  state=await request('state')
@@ -318,10 +348,10 @@ async function save(){
  lock(true)
  try{
   if(shadowKey){
-   const saved=await request('shadow/'+shadowKey,pending)
+   const saved=await request('shadow/'+shadowKey,pending,false,practiceHeaders)
    pending=null;$('retry').hidden=true;state.shadows.unshift(saved.name)
    const first=state.lines.findIndex(c=>c.id===shadowKey)
-   shadowKey='';go(first);lock(false);$('status').textContent='Shadow saved locally'
+   shadowKey='';go(first);lock(false);$('status').textContent=practiceHeaders['X-Step']==='repeat'?'Repeat saved locally':'Shadow saved locally'
    return
   }
   await request('record/'+state.lines[i].id,pending)
@@ -359,7 +389,7 @@ async function record(key=''){
    source.connect(ctx.destination)
    source.connect(stereo,0,0);mic.connect(stereo,0,1)
    stereo.connect(output);input=output.stream
-   $('shadow').textContent='Shadowing…'
+   $('shadow').textContent=$('repeat').checked?'Recording repeats…':'Shadowing…'
    follow()
   }
   recorder=new MediaRecorder(input,{audioBitsPerSecond:192000})
@@ -395,6 +425,7 @@ $('missing').onclick=()=>{for(let k=1;k<=state.lines.length;k++){const j=(i+k)%s
 $('takes').onchange=audition;$('keep').onclick=()=>change('choose',$('takes').value);$('skip').onclick=()=>change('skip')
 $('mode').onchange=()=>{
  const playing=!$('player').paused
+ reviewShadow(!$('duet').paused)
  localStorage.setItem('mode',$('mode').value)
  $('out').hidden=true;$('preview').pause();$('error').textContent='';showMode()
  if(state.lines[i].takes.length){audition();if(playing)$('player').play().catch(()=>{})}

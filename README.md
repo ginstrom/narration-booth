@@ -43,11 +43,15 @@ python3 booth.py talk.md --voice ja_bear --open
 
 Click **Play section** to hear every line under the current heading as one piece. The booth follows along, and choosing another line in the section jumps to it. **Loop** repeats the line or section. The speed menu slows the voice without lowering its pitch. The first time through a section, the booth prepares each line and shows its progress.
 
-Check **Repeat gaps** and play a line or section. When you see **Your turn**, say the line you just heard. You get as long as the model took, plus half a second.
+Check **Repeat gaps** and play a line or section. When you see **Your turn**, say the line you just heard. You get as long as the model took, plus half a second at normal speed. Click **Record repeats** to record your answers for the whole section.
 
-To shadow a section, put on headphones so the microphone won’t pick up the model. Click **Shadow section** and start speaking about half a second behind the voice. Once you know the lines, try it again with **Hide text** checked. The booth records one pass at the speed you picked, without repeat gaps. Press Space to finish early. Recording stops after five minutes.
+To shadow a section, put on headphones so the microphone won’t pick up the model. Uncheck **Repeat gaps**, click **Shadow section**, and start speaking about half a second behind the voice. Once you know the lines, try it again with **Hide text** checked. The booth records one pass at the speed you picked, without repeat gaps. Press Space to finish early. Recording stops after five minutes.
 
-Play it back and you’ll hear the model in your left ear and yourself in your right. The bars show how long each phrase lasted. Click one to listen from there. The booth estimates pauses from the volume, so a breath or a noisy room can throw it off. You’ll find these recordings in `talk.booth/practice/`. They stay out of the preview.
+Play it back and you’ll hear the model in your left ear and yourself in your right. The bars show how long each phrase lasted. Click one to listen from there. The processing menu changes what you hear in your right ear. It leaves the model and the timing alone.
+
+The table shows how long you and the model took to say each line and how many times you paused for at least a quarter of a second. Click a cue number to hear it again. The booth estimates your delay from where you both spoke and paused over the whole section. If the delay is close to zero, check whether the mic picked up the model. You might also just be reading along.
+
+You’ll find each stereo WAV in `talk.booth/practice/` next to a JSON file with the lines you practiced, any spoken overrides, the voice, speed, date, practice step and timing estimates. These recordings stay out of the preview.
 
 You can also set `BOOTH_VOICE`. The command line wins. For a quick reading on a Mac without the model or the Office Species checkout, use `--voice Kyoko` to run `say`.
 

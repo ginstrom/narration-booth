@@ -21,15 +21,15 @@ Shadow 15 to 30 seconds at a time. Finish with a solo take, because it is easy t
 
 ## Phases
 
-### 1. Section playback
+### 1. Section playback (done)
 
 - Play every line in a section as one piece, with pauses between lines.
 - Show and highlight the line being spoken. Picking another line in the section jumps to it.
 - Loop a line or a section, and change the speed without changing the pitch.
 
-Done when you can listen to a real section from start to finish and judge whether the joined lines flow well enough to copy.
+The joined lines flow well enough to copy. Keep rendering one line at a time so changing a line only costs us one new reading.
 
-### 2. Repeat and shadow
+### 2. Repeat and shadow (done)
 
 - Leave a gap after each line for repeating it.
 - Record while the model plays. This needs headphones, or the microphone picks up the model.
@@ -37,11 +37,13 @@ Done when you can listen to a real section from start to finish and judge whethe
 - Play the model in one ear and the recording in the other.
 - Compare pause positions and phrase lengths with the model on this machine.
 
-Section recordings are stored apart from the takes used for a video, so practice never changes the preview.
+The booth records the model and microphone on separate channels of one stereo file. It compares the length and pauses of each line. For shadowing it estimates how far behind the model you are. For repeats it listens in the gap after each line.
+
+Section recordings stay in `practice/`, apart from video takes. Each WAV has a JSON file with the date, step, speed, voice, cue times, original text, any spoken overrides and the timing comparison.
 
 ### 3. Practice log
 
-- For every recording, save the date, line text, target reading, model voice and practice step. Without the text, editing a cue breaks the link to its old recordings.
+- Extend the recording details we save for repeats and shadowing to solo takes. Keep the original text and target reading so editing a cue won’t change the record of what you practiced.
 - Save each diagnosis. It currently disappears when the page reloads.
 - Ask for issues in a fixed form: type (vowel length, doubled consonant, pitch, rhythm, misread kanji), phrase and suggestion. They can then be counted.
 - Keep shadowed recordings separate from solo ones in any measure of progress.
@@ -63,7 +65,8 @@ The log stays in the booth folder next to the recordings.
 
 A diagnosis is a model's opinion and can change between runs. Treat something as a pattern only when it appears in several takes.
 
-## Open questions
+## Decisions
 
-- **Does the model's rhythm hold up over a section?** Each line is rendered separately. If the result is choppy, try rendering several sentences together, or allow a native speaker's recording as the reference.
-- **Which languages do the presentations use?** The model voices and the diagnosis only handle Japanese.
+- Presentations can be in Japanese or English. Only Japanese needs pronunciation practice.
+- Play recordings with Drier processing by default when the audio tools are installed. Light and Raw are available from the same menu. Keep the original recordings on disk.
+- Keep the pauses between individually rendered lines. There’s no need to render a whole section in one pass.

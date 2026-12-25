@@ -67,6 +67,25 @@ def render(root, selected):
     return {label: np.round(x*gain*32767).astype(np.int16) for label,x in mixes.items()}, starts, ends
 
 
+def process_shadow(path, mode):
+    """Clean only the mic, without moving either channel or trimming silence."""
+    rate, pair = wavfile.read(path)
+    if rate != fs or pair.ndim != 2 or pair.shape[1] != 2 or pair.dtype != np.int16:
+        raise ValueError('Expected stereo 48 kHz PCM')
+    mic = pair[:, 1].astype(float) / 32768
+    # Limit the STFT working set. Keep context around each block for the filters.
+    for start in range(0, len(mic), 10 * fs):
+        end = min(start + 10 * fs, len(mic))
+        left = max(0, start - fs)
+        block = pair[left:end + fs, 1].astype(float) / 32768
+        if len(block) >= 1920:
+            mic[start:end] = clean(block, mode == 'Drier')[start-left:end-left]
+    mic = match(mic)
+    mic *= .95 / max(.95, np.max(abs(mic)))
+    pair[:, 1] = np.round(mic * 32767).astype(np.int16)
+    return pair
+
+
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
