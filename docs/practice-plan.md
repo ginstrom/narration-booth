@@ -49,7 +49,7 @@ The booth saves each diagnosis with the date and model. Astra gives the phrase a
 
 Solo, repeat and shadow recordings each have their own step in the log. When we measure progress, compare solo takes with other solo takes and count each take once, even if you asked for several diagnoses.
 
-### 4. Full run
+### 4. Full run (done)
 
 - Make one continuous recording while stepping through the cues.
 - Show the elapsed time against a target, and the time spent on each section.

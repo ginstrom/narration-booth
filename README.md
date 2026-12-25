@@ -82,6 +82,14 @@ Pick a take in the player and click **Diagnose take**. If you recorded three tak
 
 Recording, playback and furigana work locally. Diagnosis sends the line, the synthetic reading and the current take to OpenAI and counts against your ChatGPT usage. Keep private manuscripts and recordings outside your Git checkout.
 
+### Full run
+
+Click **Full run**, set a target in minutes and start at the first cue. **Notes only** shows the italic note under each cue, or the heading if there’s no note. Uncheck it to see the script.
+
+Press → as you move to each new cue. Space ends the recording. You can go past the target. The booth stops after two hours.
+
+Open **Full run** again to hear the whole talk or a single cue and see how long each section took. Mark weak spots with the star. **Practice** takes you back to the current version of that cue. The original script and recording stay in `runs/`, separate from your preview.
+
 ### Practice log
 
 Pick a take to see the line you recorded and the latest diagnosis. Click **Diagnose again** for a second opinion. You can use the menu below the button to go back to an earlier diagnosis.

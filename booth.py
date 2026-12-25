@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from tempfile import TemporaryDirectory
 from pathlib import Path
 import asyncio, shutil
-import coach, japanese, shadow
+import coach, japanese, shadow, runs
 import argparse, io, json, os, re, subprocess, time, wave, webbrowser
 
 HERE = Path(__file__).resolve().parent
@@ -176,6 +176,8 @@ class Booth(BaseHTTPRequestHandler):
         if not self.allowed():
             return self.send_error(403)
         path, _, query = self.path.partition('?')
+        if path == '/runs.js':
+            return self.reply((HERE / 'runs.js').read_bytes(), 'text/javascript; charset=utf-8')
         if path == '/':
             return self.reply((HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8')
         if path == '/bear.png' and icon:
@@ -201,6 +203,13 @@ class Booth(BaseHTTPRequestHandler):
                 return self.reply(dict(log, voiceError=japanese.voice_error(log['voice'])))
             except (ValueError, OSError, KeyError, IndexError, TypeError):
                 return self.reply(dict(error='Could not read the practice log for this take.'), status=422)
+        if path == '/runs':
+            folder = DATA / 'runs'
+            return self.reply([] if folder.is_symlink() else sorted(
+                (p.stem for p in folder.glob('*.json') if p.stem.isdecimal() and not p.is_symlink()),
+                reverse=True))
+        if match := re.fullmatch(r'/runs/(\d+)(?:/(audio|\d+))?', path):
+            return self.run_review(*match.groups())
         if path == '/state':
             return self.reply(dict(lines=[dict(v, takes=takes(k), ruby=furigana.get(k)) for k,v in lines.items()],
                                    selected=choices(), shadows=shadows(), episode=episode, title=os.getenv('BOOTH_TITLE', 'Narration booth'),
@@ -213,6 +222,37 @@ class Booth(BaseHTTPRequestHandler):
             if file.is_file():
                 return self.reply(file.read_bytes(), 'audio/wav' if path.endswith('.wav') else 'text/plain; charset=utf-8')
         self.send_error(404)
+
+    def run_review(self, name, part, mark=False):
+        folder = DATA / 'runs'
+        wav, log = folder / (name + '.wav'), folder / (name + '.json')
+        if folder.is_symlink() or any(p.is_symlink() or not p.is_file() for p in (wav, log)):
+            return self.send_error(404)
+        report = json.loads(log.read_text())
+        if not part:
+            return self.reply(report)
+        if part == 'audio':
+            self.send_response(200)
+            self.send_header('Content-Type', 'audio/wav')
+            self.send_header('Content-Length', str(wav.stat().st_size))
+            self.end_headers()
+            with wav.open('rb') as audio:
+                shutil.copyfileobj(audio, self.wfile)
+            return
+        cue = next((c for c in report['cues'] if c['id'] == part), None)
+        if not cue:
+            return self.send_error(404)
+        if mark:
+            cue['weak'] = not cue['weak']
+            write_log(wav, report)
+            return self.reply(cue)
+        buffer = io.BytesIO()
+        with wave.open(str(wav)) as clip, wave.open(buffer, 'wb') as out:
+            rate = clip.getframerate()
+            out.setparams(clip.getparams())
+            clip.setpos(round(cue['start'] * rate))
+            out.writeframes(clip.readframes(round(cue['end'] * rate) - clip.tell()))
+        return self.reply(buffer.getvalue(), 'audio/wav')
 
     def audition(self, file, mode, practice=False):
         if mode not in ('Drier', 'Light', 'Raw') or not re.fullmatch(r'\d+-\d+\.wav', file.name):
@@ -306,6 +346,17 @@ class Booth(BaseHTTPRequestHandler):
             self.diagnosing.release()
 
     def save(self):
+        if self.path == '/runs':
+            folder = DATA / 'runs'
+            size = int(self.headers.get('Content-Length', 0))
+            if folder.is_symlink() or not 0 < size <= 400_000_000:
+                return self.send_error(400)
+            try:
+                return self.reply(dict(name=runs.save(folder, self.rfile, size, lines)))
+            except (ValueError, TypeError, KeyError, OverflowError, wave.Error):
+                return self.reply(dict(error='Invalid run audio or cue times.'), status=422)
+        if match := re.fullmatch(r'/runs/(\d+)/(\d+)', self.path):
+            return self.run_review(*match.groups(), mark=True)
         selected = choices()
         if self.path in ('/compose', '/compose/Drier', '/compose/Light', '/compose/Raw') and selected:
             mode = self.path.split('/')[-1] if self.path != '/compose' else ('Drier' if render else 'Raw')

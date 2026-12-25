@@ -13,8 +13,13 @@ body.blind :is(#line,#note,#chapter,#feedback,aside,.savedLine){visibility:hidde
 td,th{padding:6px 4px}td button{padding:5px 8px;white-space:nowrap}
 .savedLine{border-bottom:1px solid #dedfd7;color:#566b60;padding-bottom:10px}
 @media(max-width:760px){main{grid-template-columns:1fr;margin:16px auto;padding:0 12px;gap:12px}aside{max-height:145px;order:2}h1{min-height:0}header{padding:10px}progress{display:none}}
+dialog{width:min(880px,95vw);max-height:90vh;border:0;border-radius:18px;color:inherit;background:#fffefa;padding:clamp(16px,3vw,36px);overflow-wrap:anywhere}
+dialog::backdrop{background:#193b3499}dialog select{max-width:100%}dialog input[type=number]{width:6em;padding:8px}
+#runClock{font-size:clamp(20px,4vw,36px);font-variant-numeric:tabular-nums}
+.over,#runError{color:#a0321e}#beginRun,#finishRun{background:#ba412c;color:white}
+#runCues tr{border-bottom:1px solid #dedfd7}
 </style>
-<header><img id="icon" hidden alt=""><div><b id="title"></b><br><small>NARRATION BOOTH　/　<span id="episode"></span></small></div><span class="push" id="count"></span><progress id="bar"></progress><select aria-label="Processing for takes and previews" style="color:#193b34" id="mode"><option>Drier</option><option>Light</option><option>Raw</option></select><button id="mix">Compose preview</button></header>
+<header><img id="icon" hidden alt=""><div><b id="title"></b><br><small>NARRATION BOOTH　/　<span id="episode"></span></small></div><span class="push" id="count"></span><progress id="bar"></progress><select aria-label="Processing for takes and previews" style="color:#193b34" id="mode"><option>Drier</option><option>Light</option><option>Raw</option></select><button id="openRun" style="color:#193b34">Full run</button><button id="mix">Compose preview</button></header>
 <main><aside id="list"></aside><section><article>
 <div class="row"><label id="num"></label><span class="push" id="chapter" lang="ja"></span></div>
 <p class="row" id="practice"><button id="reading">▶ Japanese reading</button><button id="section">▶ Play section</button><select id="speed" aria-label="Reading speed"><option value="0.7">0.7×</option><option value="0.8">0.8×</option><option value="0.9">0.9×</option><option value="1" selected>1×</option><option value="1.1">1.1×</option></select><label><input type="checkbox" id="loop"> Loop</label><label><input type="checkbox" id="ruby"> Furigana</label><label><input type="checkbox" id="repeat"> Repeat gaps</label><label><input type="checkbox" id="hide"> Hide text</label><span id="hint"></span></p>
@@ -45,6 +50,24 @@ You<div class="track" id="mine"></div>
 <div id="out" hidden><b id="summary"></b><div class="row"><audio controls id="preview"></audio><a href="/preview.wav" download>WAV</a><a href="/preview.srt" download>Draft SRT</a><a href="/edit.json" download>Edit list</a></div></div>
 <p id="folder"></p>
 </section></main>
+<dialog id="runDialog">
+<div class="row"><b>Full run</b><button class="push" id="runClose">Close</button></div>
+<p role="alert" id="runError"></p>
+<div id="setup">
+<div class="row"><label>Target minutes <input id="target" type="number" min="0.1" max="120" step="0.1" required></label>
+<label><input type="checkbox" id="notesOnly" checked> Notes only</label><button id="beginRun">● Start from first cue</button></div>
+<p>Press → for the next cue and Space to finish. The timer keeps going past your target, up to two hours.</p>
+<div id="pastRuns" hidden>
+<select id="runList" aria-label="Saved runs"></select>
+<p id="runSummary"></p><p id="breakdown"></p>
+<div class="row"><button id="wholeRun">▶ Whole run</button><audio id="runAudio" controls preload="none"></audio></div>
+<table><tbody id="runCues"></tbody></table>
+</div></div>
+<div id="liveRun" hidden>
+<p id="runHeading"></p><b id="runClock"></b><h1 id="prompt"></h1>
+<div class="row"><button id="advance">Next cue →</button><button id="finishRun">■ Finish &amp; save</button></div>
+<div id="runRetry" hidden><button id="retryRun">Retry saving</button> <a id="backupRun" download="run.webm">Download original</a></div>
+</div></dialog>
 <script>
 const $=id=>document.getElementById(id)
 let state,i=0,locked=false,recorder,stream,ctx,timer,pending
@@ -468,11 +491,11 @@ $('mix').onclick=async()=>{
 }
 window.onbeforeunload=e=>{if(locked){e.preventDefault();e.returnValue=true}}
 document.onkeydown=e=>{
- if(!state||e.altKey||e.metaKey||e.ctrlKey||['SELECT','AUDIO','INPUT'].includes(e.target.tagName))return
+ if(document.querySelector("dialog[open]")||!state||e.altKey||e.metaKey||e.ctrlKey||['SELECT','AUDIO','INPUT'].includes(e.target.tagName))return
  if(e.code==='Space'){e.preventDefault();if(!e.repeat)record()}
  if(!locked&&['ArrowLeft','ArrowRight'].includes(e.code)){e.preventDefault();navigate(i+(e.code==='ArrowLeft'?-1:1))}
 }
 
 if([...$('speed').options].some(o=>o.value===localStorage.getItem('speed')))$('speed').value=localStorage.getItem('speed')
 lock(true);refresh().catch(fail)
-</script></html>
+</script><script src="/runs.js"></script></html>
