@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link id="favicon" rel="icon" href="data:,"><title>Narration booth</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f2e9;color:#243e37;font:15px system-ui}header,footer,.row,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{background:#193b34;color:#fff9e7;padding:15px 5vw}img{image-rendering:pixelated}b{font-size:19px}small,label{font-size:12px;letter-spacing:.06em;font-weight:650}main{max-width:1180px;margin:4vh auto;padding:0 24px;display:grid;grid-template-columns:260px 1fr;gap:32px}aside{max-height:76vh;overflow:auto}button,select,a{font:inherit;color:inherit;cursor:pointer;border-radius:10px;background:white;border:1px solid #d3d9cf;padding:10px 15px;text-decoration:none}button:hover,a:hover{background:#e5eee2}button:disabled,select:disabled{opacity:.5;cursor:default}aside button{background:none;width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;border:0;padding:9px}aside .here{background:#d1e5d5;font-weight:bold}aside small{display:block;margin:15px 10px 6px}article{background:#fffefa;border:1px solid #dfe0d4;border-radius:20px;padding:clamp(18px,3vw,42px);box-shadow:0 4px 0 #e6e4da}section{min-width:0}h1{font:600 clamp(24px,2.65vw,38px)/1.8 system-ui;min-height:5.5em;letter-spacing:.03em;margin:26px 0;text-wrap:pretty}p{line-height:1.6;color:#566b60}#note{border-left:3px solid #dfa942;padding-left:14px}#rec{background:#ba412c;color:white;font-weight:bold;border:0;padding:15px 26px}#rec.live{background:#862417}#mix{background:#ffda80;color:#233f33;font-weight:bold;border:none}#status{font-variant-numeric:tabular-nums}nav{border-top:1px solid #dedfd7;margin-top:24px;padding-top:18px}audio{max-width:100%;height:42px;flex:1;min-width:180px}.push{margin-left:auto}progress{accent-color:#e9bf57;max-width:22vw}footer{margin:20px 0;font-size:13px}#folder{overflow-wrap:anywhere;font:12px monospace}#out{margin-top:16px}#error{color:#a0321e} [hidden]{display:none!important}
+rt{font-size:.48em;color:#476956}#reading{background:#e5eee2}#feedback{white-space:pre-wrap;overflow-wrap:anywhere;border-left:3px solid #76a58a;padding-left:14px}#practice,#privacy{font-size:13px}#coach{margin-top:16px}input{accent-color:#193b34}
+@media(max-width:760px){main{grid-template-columns:1fr;margin:16px auto;padding:0 12px;gap:12px}aside{max-height:145px;order:2}h1{min-height:0}header{padding:10px}progress{display:none}}
+</style>
+<header><img id="icon" hidden alt=""><div><b id="title"></b><br><small>NARRATION BOOTH　/　<span id="episode"></span></small></div><span class="push" id="count"></span><progress id="bar"></progress><select aria-label="Preview processing" style="color:#193b34" id="mode"><option>Drier</option><option>Light</option><option>Raw</option></select><button id="mix">Compose preview</button></header>
+<main><aside id="list"></aside><section><article>
+<div class="row"><label id="num"></label><span class="push" id="chapter" lang="ja"></span></div>
+<p class="row" id="practice"><button id="reading">▶ Japanese reading</button><label><input type="checkbox" id="ruby"> Furigana</label><span id="hint"></span></p>
+<audio id="model"></audio>
+<h1 lang="ja" id="line"></h1><p id="note"></p>
+<div class="row"><button id="rec">●　Record</button><span id="status" role="status"></span><meter min="0" max="1" id="meter" hidden></meter></div>
+<p id="error" role="alert"></p><button hidden id="retry">Retry saving</button>
+<div class="row" id="review"><select aria-label="Audition take" id="takes"></select><audio id="player" controls></audio><button id="keep">Use take</button><button id="skip">Exclude</button></div>
+<div id="coach" hidden>
+<button id="diagnose">Diagnose take · Astra 6.3</button>
+<p id="privacy"></p><p role="status" id="feedback" hidden></p>
+</div>
+<nav><button id="prev">← Back</button><button id="next">Next →</button><button class="push" id="missing">Next unrecorded</button></nav>
+</article>
+<footer>Individual takes play raw · Space to record or stop · ← → to navigate · First take selected automatically</footer>
+<div id="out" hidden><b id="summary"></b><div class="row"><audio controls id="preview"></audio><a href="/preview.wav" download>WAV</a><a href="/preview.srt" download>Draft SRT</a><a href="/edit.json" download>Edit list</a></div></div>
+<p id="folder"></p>
+</section></main>
+<script>
+const $=id=>document.getElementById(id)
+let state,i=0,locked=false,recorder,stream,ctx,timer,pending
+async function request(path,body,audio=false){
+ const r=await fetch('/'+path,body===undefined?{}:{method:'POST',headers:{'X-Booth':'1'},body})
+ if(!r.ok && r.headers.get('content-type')==='application/json')throw Error((await r.json()).error)
+ if(!r.ok) throw Error('Could not complete '+path+' ('+r.status+'). Check the booth terminal.')
+ return audio?r.blob():r.json()
+}
+function lock(value){
+ locked=value
+ for(const el of document.querySelectorAll('button,select')) el.disabled=value||el.dataset.off==='true'
+}
+function fail(e){$('error').textContent=e.message;lock(false)}
+function off(id,v){$(id).dataset.off=String(v);$(id).disabled=v}
+function showLine(){
+ const cue=state.lines[i]
+ const line=$('line')
+ line.textContent=cue.text
+ if(!$('ruby').checked||!cue.ruby)return
+ line.replaceChildren()
+ for(const [word,kana] of cue.ruby){
+  if(!kana){line.append(word);continue}
+  const ruby=document.createElement('ruby'),rt=document.createElement('rt')
+  rt.textContent=kana;ruby.append(word,rt);line.append(ruby)
+ }
+}
+$('ruby').onchange=()=>{localStorage.setItem('furigana',$('ruby').checked);showLine()}
+const model=$('model')
+let generation=0,reading=false
+function stopReading(){
+ reading=false
+ generation++
+ model.pause()
+ if(model.hasAttribute('src')){
+  URL.revokeObjectURL(model.src);model.removeAttribute('src');model.load()
+ }
+ $('reading').textContent='▶ Japanese reading'
+}
+model.onended=stopReading
+$('reading').onclick=async()=>{
+ if(reading){stopReading();return}
+ $('player').pause();$('preview').pause();$('error').textContent=''
+ const id=++generation
+ reading=true
+ $('reading').textContent='■ Preparing…'
+ try{
+  const blob=await request('reference/'+state.lines[i].id,'',true)
+  if(id!==generation)return
+  model.src=URL.createObjectURL(blob)
+  $('reading').textContent='■ Stop reading'
+  await model.play()
+ }catch(e){if(id===generation){stopReading();$('error').textContent=e.message}}
+}
+for(const el of [$('player'),$('preview')])el.onplay=()=>{
+ if(locked){el.pause();return}
+ stopReading()
+}
+const reports=new Map()
+let analyzing=''
+function showReport(){
+ const take=$('takes').value
+ const busy=analyzing && analyzing===take
+ off('diagnose',!!analyzing||!state.codex||!state.voice)
+ $('diagnose').disabled||=locked
+ $('feedback').textContent=busy?'Comparing your take with the Japanese reading…':reports.get(take)||''
+ $('feedback').hidden=!$('feedback').textContent
+}
+$('diagnose').onclick=async()=>{
+ const take=$('takes').value
+ analyzing=take;showReport()
+ try{
+  const result=await request('diagnose/'+state.lines[i].id+'/'+take,'')
+  reports.set(take,result.answer)
+ }catch(e){reports.set(take,e.message)}
+ finally{analyzing='';showReport()}
+}
+function audition(){
+ showReport()
+ const take=$('takes').value
+ $('player').src='/'+take
+ const chosen=state.selected[state.lines[i].id]===take
+ $('keep').textContent=chosen?'✓ Selected':'Use take'
+ off('keep',chosen)
+}
+function go(n,latest=false){
+ if(n<0||n>=state.lines.length)return
+ i=n;localStorage.setItem('cue-'+state.episode,i)
+ const {lines,selected}=state,c=lines[i],count=Object.keys(selected).length
+ $('count').textContent=count+' / '+lines.length+' selected'
+ $('bar').max=lines.length;$('bar').value=count
+ $('num').textContent='CUE　'+c.id+' / '+lines.length
+ $('chapter').textContent=c.chapter
+ stopReading();$('error').textContent=''
+ $('ruby').disabled=!c.ruby
+ $('ruby').checked=!!c.ruby&&localStorage.getItem('furigana')==='true'
+ off('reading',!state.voice)
+ $('hint').textContent=[!state.voice?'Reading requires macOS say.':'',!c.ruby?'Install requirements.txt for furigana.':''].join(' ')
+ showLine()
+ $('coach').hidden=!c.takes.length
+ $('privacy').textContent=!state.voice?'Diagnosis requires a Japanese reading.':!state.codex?'Install Codex CLI and sign in with ChatGPT for diagnosis.':'Diagnose sends this line, the model reading and the auditioned take to OpenAI using your ChatGPT subscription.'
+ $('note').textContent=c.note;$('note').hidden=!c.note
+ $('status').textContent=c.takes.length?(selected[c.id]?'Saved locally':'Excluded'):'Ready'
+ $('list').replaceChildren()
+ lines.forEach((v,j)=>{
+  if(v.chapter!==lines[j-1]?.chapter){const h=document.createElement('small');h.textContent=v.chapter;$('list').append(h)}
+  const b=document.createElement('button');b.textContent=(selected[v.id]?'✓ ':v.takes.length?'– ':'　')+v.id+'　'+v.text
+  b.onclick=()=>go(j);if(i===j)b.className='here';$('list').append(b)
+ })
+ const here=document.querySelector('.here'),list=$('list')
+ if(here.offsetTop-list.offsetTop<list.scrollTop||here.offsetTop-list.offsetTop+here.offsetHeight>list.scrollTop+list.clientHeight)list.scrollTop=here.offsetTop-list.offsetTop-list.clientHeight/2
+ $('player').pause();$('preview').pause()
+ $('review').hidden=!c.takes.length
+ $('takes').replaceChildren(...c.takes.map((t,j)=>new Option('Take '+(j+1)+(selected[c.id]===t?' ✓':''),t)))
+ if(c.takes.length){$('takes').value=latest?c.takes.at(-1):selected[c.id]||c.takes.at(-1);audition()}
+ off('prev',!i);off('next',i===lines.length-1);off('mix',!count);off('skip',!selected[c.id]);off('missing',!lines.some(v=>!v.takes.length))
+ $('folder').textContent='Local files · '+state.folder
+}
+async function refresh(latest=false){
+ const opening=!state
+ state=await request('state')
+ $('title').textContent=state.title
+ document.title=state.title+' · '+state.episode
+ if(state.icon){$('icon').hidden=false;$('icon').src=$('favicon').href='/bear.png'}
+ $('episode').textContent=state.episode;if(opening)i=Math.min(state.lines.length-1,Number(localStorage.getItem('cue-'+state.episode))||0);if(!state.processing){$('mode').value='Raw';off('mode',true)}go(i,latest);lock(false)
+}
+async function save(){
+ lock(true)
+ try{
+  await request('record/'+state.lines[i].id,pending)
+  pending=null;$('retry').hidden=true;$('out').hidden=true;$('error').textContent=''
+  await refresh(true)
+ }catch(e){fail(e);if(pending){lock(true);$('retry').hidden=false;$('retry').disabled=false}}
+}
+function closeMic(){
+ clearInterval(timer);stream?.getTracks().forEach(t=>t.stop());ctx?.close()
+ $('meter').hidden=true;$('rec').className='';$('rec').textContent='●　Record'
+}
+async function record(){
+ if(recorder?.state==='recording'){recorder.stop();$('rec').disabled=true;return}
+ if(locked)return
+ $('error').textContent='';lock(true);stopReading();$('player').pause();$('preview').pause()
+ $('status').textContent='Waiting for microphone…'
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})
+  ctx=new AudioContext();const analyser=ctx.createAnalyser(),buf=new Float32Array(analyser.fftSize)
+  ctx.createMediaStreamSource(stream).connect(analyser)
+  recorder=new MediaRecorder(stream,{audioBitsPerSecond:192000})
+  const chunks=[]
+  recorder.ondataavailable=e=>chunks.push(e.data)
+  recorder.onstop=()=>{closeMic();$('status').textContent='Saving…';pending=new Blob(chunks,{type:recorder.mimeType});save()}
+  recorder.start();const start=Date.now()
+  $('rec').className='live';$('rec').disabled=false;$('rec').textContent='■　Stop & save';$('meter').hidden=false
+  timer=setInterval(()=>{
+   const sec=(Date.now()-start)/1000
+   $('status').textContent=sec.toFixed(1)+' s'
+   analyser.getFloatTimeDomainData(buf);$('meter').value=Math.max(...buf.map(Math.abs))
+   if(sec>=90&&recorder.state==='recording')record()
+  },80)
+ }catch(e){closeMic();$('status').textContent='Mic unavailable';fail(e)}
+}
+async function change(action,body=''){
+ lock(true)
+ try{await request(action+'/'+state.lines[i].id,body);$('out').hidden=true;await refresh()}catch(e){fail(e)}
+}
+$('rec').onclick=record;$('retry').onclick=save
+$('prev').onclick=()=>go(i-1);$('next').onclick=()=>go(i+1)
+$('missing').onclick=()=>{for(let k=1;k<=state.lines.length;k++){const j=(i+k)%state.lines.length;if(!state.lines[j].takes.length)return go(j)}}
+$('takes').onchange=audition;$('keep').onclick=()=>change('choose',$('takes').value);$('skip').onclick=()=>change('skip')
+$('mode').onchange=()=>{$('out').hidden=true;$('preview').pause()}
+$('mix').onclick=async()=>{
+ lock(true);stopReading();$('player').pause()
+ try{
+  const result=await request('compose/'+$('mode').value,'')
+  $('summary').textContent=result.mode+' · '+result.count+' of '+state.lines.length+' cues'
+  $('preview').src='/preview.wav?'+Date.now();$('out').hidden=false;lock(false);$('out').scrollIntoView({block:'nearest'})
+ }catch(e){fail(e)}
+}
+window.onbeforeunload=e=>{if(locked){e.preventDefault();e.returnValue=true}}
+document.onkeydown=e=>{
+ if(!state||e.altKey||e.metaKey||e.ctrlKey||['SELECT','AUDIO','INPUT'].includes(e.target.tagName))return
+ if(e.code==='Space'){e.preventDefault();if(!e.repeat)record()}
+ if(!locked&&['ArrowLeft','ArrowRight'].includes(e.code)){e.preventDefault();go(i+(e.code==='ArrowLeft'?-1:1))}
+}
+
+lock(true);refresh().catch(fail)
+</script></html>

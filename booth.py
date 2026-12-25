@@ -1,0 +1,232 @@
+"""Record a Markdown manuscript one cue at a time."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Lock
+from pathlib import Path
+import asyncio, shutil
+import coach, japanese
+import argparse, json, os, re, subprocess, time, wave, webbrowser
+
+HERE = Path(__file__).resolve().parent
+try:
+    from compare import render
+except ImportError:
+    render = None
+
+def manuscript(path):
+    lines = {}
+    chapter = ''
+    key = None
+    for line in path.read_text(encoding='utf-8').splitlines():
+        if line.startswith('## '):
+            chapter = line[3:]
+            key = None
+        elif match := re.fullmatch(r'(\d+)\. (.+)', line):
+            key, text = match.groups()
+            if key in lines:
+                raise ValueError(f'Duplicate cue {key} in {path}')
+            lines[key] = dict(id=key, chapter=chapter, text=text, note='')
+        elif key and line.startswith('*'):
+            lines[key]['note'] = line.strip('*')
+    if not lines:
+        raise ValueError(f'No numbered cues in {path}')
+    return lines
+
+
+def choices():
+    return json.loads(CHOICES.read_text()) if CHOICES.exists() else {}
+
+
+def takes(key):
+    return sorted(p.name for p in DATA.glob(f'{key}-*.wav'))
+
+
+def stamp(samples):
+    s, ms = divmod(round(samples / 48), 1000)
+    m, s = divmod(s, 60)
+    return f'00:{m:02}:{s:02},{ms:03}'
+
+
+def compose(selected, mode):
+    if mode == 'Raw':
+        captions = raw_preview(selected)
+    else:
+        mixes, starts, ends = render(DATA, selected)
+        with wave.open(str(DATA / 'preview.tmp'), 'wb') as out:
+            out.setparams((1, 2, 48000, 0, 'NONE', ''))
+            out.writeframes(mixes[mode].tobytes())
+        captions = [
+            f"{n}\n{stamp(start)} --> {stamp(ends[k])}\n{lines[k]['text']}\n\n"
+            for n, (k, start) in enumerate(starts.items(), 1)
+        ]
+    (DATA / 'preview.tmp').replace(DATA / 'preview.wav')
+    (DATA / 'preview.srt').write_text(''.join(captions))
+    (DATA / 'edit.json').write_text(json.dumps(
+        [dict(cue, file=selected.get(k), processing=mode) for k, cue in lines.items()], ensure_ascii=False, indent=2))
+
+
+def raw_preview(selected):
+    samples, captions = 0, []
+    with wave.open(str(DATA / 'preview.tmp'), 'wb') as out:
+        out.setparams((1, 2, 48000, 0, 'NONE', ''))
+        for key, cue in lines.items():
+            if key not in selected:
+                continue
+            if samples:
+                gap = 33600 if previous != cue['chapter'] else 14400
+                out.writeframes(bytes(2 * gap))
+                samples += gap
+            previous = cue['chapter']
+            start = samples
+            with wave.open(str(DATA / selected[key])) as clip:
+                out.writeframes(clip.readframes(clip.getnframes()))
+                samples += clip.getnframes()
+            captions.append(f"{len(captions)+1}\n{stamp(start)} --> {stamp(samples)}\n{cue['text']}\n\n")
+    return captions
+
+
+class Booth(BaseHTTPRequestHandler):
+    def reply(self, data, mime='application/json', status=200):
+        if not isinstance(data, bytes):
+            data = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', mime)
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(data)
+
+    def allowed(self):
+        return self.headers.get('Host') == host and self.headers.get('Origin', url) == url
+
+    def do_GET(self):
+        if not self.allowed():
+            return self.send_error(403)
+        path = self.path.split('?')[0]
+        if path == '/':
+            return self.reply((HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8')
+        if path == '/bear.png' and icon:
+            return self.reply(Path(icon).read_bytes(), 'image/png')
+        if path == '/state':
+            return self.reply(dict(lines=[dict(v, takes=takes(k), ruby=furigana.get(k)) for k,v in lines.items()],
+                                   selected=choices(), episode=episode, title=os.getenv('BOOTH_TITLE', 'Narration booth'),
+                                   voice=voice, codex=bool(shutil.which("codex")),
+                                   icon=bool(icon), folder=str(DATA), processing=bool(render)))
+        if re.fullmatch(r'/(?:\d+-\d+\.wav|preview\.wav|preview\.srt|edit\.json)', path):
+            file = DATA / path[1:]
+            if file.is_file():
+                return self.reply(file.read_bytes(), 'audio/wav' if path.endswith('.wav') else 'text/plain; charset=utf-8')
+        self.send_error(404)
+
+    lock = Lock()
+
+    def do_POST(self):
+        if not self.allowed() or self.headers.get('X-Booth') != '1':
+            return self.send_error(403)
+        match = re.fullmatch(r'/(reference|diagnose)/(\d+)(?:/(\d+-\d+\.wav))?', self.path)
+        if match:
+            return self.practice(*match.groups())
+        with self.lock:
+            self.save()
+
+    diagnosing = Lock()
+
+    def practice(self, action, key, name):
+        if key not in lines or (action == 'diagnose') != bool(name):
+            return self.send_error(400)
+        if name and (name not in takes(key) or (DATA / name).is_symlink()):
+            return self.send_error(400)
+        text = lines[key]['text']
+        if not voice:
+            return self.reply(dict(error='Japanese playback requires macOS say.'), status=503)
+        try:
+            audio = japanese.reference(DATA, text, voice)
+            if not name:
+                return self.reply(audio.read_bytes(), 'audio/wav')
+        except (OSError, subprocess.SubprocessError, RuntimeError):
+            return self.reply(dict(error='Check that macOS say, the Japanese voice and ffmpeg are installed.'), status=503)
+        if not self.diagnosing.acquire(blocking=False):
+            return self.reply(dict(error='A diagnosis is already running.'), status=409)
+        try:
+            answer = asyncio.run(coach.diagnose(text, audio, DATA / name))
+            return self.reply(dict(answer=answer))
+        except asyncio.TimeoutError:
+            return self.reply(dict(error='Astra timed out. Try again.'), status=504)
+        except (RuntimeError, OSError, ValueError, KeyError) as error:
+            return self.reply(dict(error=f'Check Codex and your ChatGPT login. {error}'), status=503)
+        finally:
+            self.diagnosing.release()
+
+    def save(self):
+        selected = choices()
+        if self.path in ('/compose', '/compose/Drier', '/compose/Light', '/compose/Raw') and selected:
+            mode = self.path.split('/')[-1] if self.path != '/compose' else ('Drier' if render else 'Raw')
+            if not render and mode != 'Raw':
+                return self.send_error(503)
+            compose(selected, mode)
+            return self.reply(dict(count=len(selected), mode=mode))
+        action, _, key = self.path[1:].partition('/')
+        size = int(self.headers.get('Content-Length', 0))
+        if key not in lines or size > 16_000_000:
+            return self.send_error(400)
+        body = self.rfile.read(size)
+        if action == 'record':
+            name = f'{key}-{time.time_ns()}.wav'
+            temp = DATA / 'incoming.tmp'
+            result = subprocess.run(['ffmpeg','-v','error','-y','-protocol_whitelist','pipe',
+                '-i','pipe:0','-t','120','-ac','1','-ar','48000','-f','wav',str(temp)], input=body)
+            print('ffmpeg exit_code', result.returncode, flush=True)
+            if result.returncode or temp.stat().st_size < 1000:
+                return self.send_error(422)
+            temp.replace(DATA / name)
+            selected.setdefault(key, name)
+        elif action == 'choose' and body.decode() in takes(key):
+            selected[key] = body.decode()
+        elif action == 'skip':
+            selected.pop(key, None)
+        else:
+            return self.send_error(400)
+        temp = CHOICES.with_suffix('.tmp')
+        temp.write_text(json.dumps(selected, indent=2))
+        temp.replace(CHOICES)
+        self.reply(selected)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('project', type=Path, help='Markdown file or numbered episode directory')
+    parser.add_argument('--data', type=Path, default=os.getenv('BOOTH_DIR'))
+    parser.add_argument('--episode', help='Label displayed beside the booth title')
+    parser.add_argument('--open', action='store_true', help='Open a browser on a free port')
+    args = parser.parse_args()
+    project = args.project.expanduser().resolve()
+    if project.is_dir():
+        script = project / 'docs' / f'{project.name}-narration.md'
+        default_data = project / 'booth'
+        episode = args.episode or project.name
+    else:
+        script = project
+        default_data = script.with_suffix('.booth')
+        episode = args.episode or script.stem
+    DATA = (args.data or default_data).expanduser().resolve()
+    CHOICES = DATA / 'choices.json'
+    try:
+        lines = manuscript(script)
+        DATA.mkdir(parents=True, exist_ok=True)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    voice = os.getenv('BOOTH_VOICE', 'Kyoko') if shutil.which('say') else None
+    furigana = japanese.readings(lines)
+    icon = os.getenv('BOOTH_ICON')
+    opening = args.open
+    port = int(os.getenv('BOOTH_PORT', '0' if opening else '8765'))
+    server = ThreadingHTTPServer(('127.0.0.1', port), Booth)
+    host = f'127.0.0.1:{server.server_port}'
+    url = 'http://' + host
+    print(url, DATA, flush=True)
+    if opening:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        server.server_close()

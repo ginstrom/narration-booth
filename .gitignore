@@ -1,0 +1,13 @@
+__pycache__/
+.venv/
+.DS_Store
+*.wav
+*.booth/
+booth/
+.env
+.env.*
+choices.json
+edit.json
+preview.srt
+references/
+comparison/

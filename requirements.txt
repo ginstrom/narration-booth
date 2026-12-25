@@ -1,0 +1,5 @@
+numpy
+scipy
+pyloudnorm
+SudachiPy>=0.7
+SudachiDict-core

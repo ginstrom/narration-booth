@@ -1,0 +1,55 @@
+# Narration booth
+
+Record a manuscript one line at a time, pick the takes you want, and listen to the whole thing. You need Python 3 and ffmpeg on your PATH.
+
+Save a file called `talk.md` with a numbered line for each cue. Use a heading to start a chapter and italics for a note you want to see while recording.
+
+```markdown
+## Introduction
+01. Let me show you what happened.
+*Start the screen recording here.*
+02. I clicked the same button twice.
+```
+
+Run `python3 booth.py talk.md --open`. Leave the terminal open while you record. Without `--open`, go to http://127.0.0.1:8765.
+
+Press Space to record or stop. Use the arrow keys to move between cues. The booth picks the first take for you. Record another, listen to it, and click **Use take** if you like it better. **Exclude** leaves the files alone. Click **Compose preview** to hear the selected takes together.
+
+Back up `talk.booth/` along with your manuscript. The folder holds the WAV files, `choices.json`, and the latest `preview.wav`, `preview.srt`, and `edit.json`. Each cue number identifies its recordings. Keep the numbers unique and stable, including leading zeros.
+
+## Other layouts
+
+- `python3 booth.py episodes/01/` reads `episodes/01/docs/01-narration.md` and saves to `episodes/01/booth/`.
+- `python3 booth.py talk.md --data recordings/` uses an existing folder of takes and selections. You can also set `BOOTH_DIR`. Give each manuscript its own folder.
+
+## Japanese narration and optional audio processing
+
+The basic setup gives you raw previews. On macOS, click **Japanese reading** to hear the current line before you record it. The booth uses the Kyoko voice in `say` and saves each reading in `talk.booth/references/`. To change voices, set `BOOTH_VOICE` to the name of another installed Japanese voice.
+
+For furigana, Light and Drier previews, and the comparison player, run the following from this directory. I tested this with Python 3.14.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python booth.py talk.md --open
+```
+
+Check **Furigana** to show readings above the kanji. The browser remembers the setting. Try it with this line.
+
+```markdown
+01. 今日はいい天気ですね。
+```
+
+Sudachi supplies the furigana and macOS reads the line independently. They can disagree, especially on names. Neither changes the manuscript or subtitles.
+
+To check your pronunciation, install the Codex CLI and run `codex login`. Sign in with a ChatGPT account that has access to Astra 6.3. I tested this with Codex 0.180.0.
+
+Pick a take in the player and click **Diagnose take**. If you recorded three takes and picked the first for the preview, you can still check the third without changing your selection. Astra compares the two recordings and suggests what to try on the next take. Listen again before you change anything. A perfectly good reading can differ from Kyoko’s.
+
+Recording, playback and furigana work locally. Diagnosis sends the line, the synthetic reading and the current take to OpenAI and counts against your ChatGPT usage. The booth keeps the feedback in the page until you reload it. Keep private manuscripts and recordings outside your Git checkout.
+
+## Compare mixes
+
+Once you've picked some takes, run `.venv/bin/python compare.py talk.booth/` to rebuild the three mixes and the player in `talk.booth/comparison/`.
+
+Run `python3 -m unittest -v` to test recording and playback files with temporary audio.
