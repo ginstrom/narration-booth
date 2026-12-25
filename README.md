@@ -1,6 +1,6 @@
 # Narration booth
 
-Record a manuscript one line at a time, pick the takes you want, and listen to the whole thing. You need Python 3 and ffmpeg on your PATH.
+Record a manuscript one line at a time, pick the takes you want, and listen to the whole thing. You need Python 3.11 or later and ffmpeg on your PATH.
 
 Save a file called `talk.md` with a numbered line for each cue. Use a heading to start a chapter and italics for a note you want to see while recording.
 
@@ -24,7 +24,16 @@ Back up `talk.booth/` along with your manuscript. The folder holds the WAV files
 
 ## Japanese narration and optional audio processing
 
-The basic setup gives you raw previews. On macOS, click **Japanese reading** to hear the current line before you record it. The booth uses the Kyoko voice in `say` and saves each reading in `talk.booth/references/`. To change voices, set `BOOTH_VOICE` to the name of another installed Japanese voice.
+Click **Japanese reading** to hear the line before you record it. The default is `ja_bobcat-a`, a male baritone from [Office Species](https://github.com/ginstrom/office-species). The booth uses the same version of [sound-tool](https://github.com/ginstrom/sound-tool), Chatterbox Multilingual model, reference clips and audio settings as Office Species.
+
+For those voices you'll need an Apple silicon Mac, [uv](https://docs.astral.sh/uv/) and an Office Species checkout next to this one. If you keep it elsewhere, set `OFFICE_SPECIES_HOME` to the checkout directory. The first reading can take a while. The model download is several gigabytes. The booth saves each reading in `talk.booth/references/`, so you can play it again without running the model.
+
+```sh
+python3 booth.py --list-voices
+python3 booth.py talk.md --voice ja_bear --open
+```
+
+You can also set `BOOTH_VOICE`. The command line wins. For a quick reading on a Mac without the model or the Office Species checkout, use `--voice Kyoko` to run `say`.
 
 For furigana, Light and Drier previews, and the comparison player, run the following from this directory. I tested this with Python 3.14.
 
@@ -40,11 +49,16 @@ Check **Furigana** to show readings above the kanji. The browser remembers the s
 01. 今日はいい天気ですね。
 ```
 
-Sudachi supplies the furigana and macOS reads the line independently. They can disagree, especially on names. Neither changes the manuscript or subtitles.
+Sudachi supplies the furigana and converts kanji to kana for Chatterbox. If it gets a name or a number wrong, give the line a spoken version and restart the booth. Only the reference recording changes. The screen and subtitles still say ４０分.
+
+```markdown
+02. ４０分かかりました。
+<!-- spoken: よんじゅっぷんかかりました。 -->
+```
 
 To check your pronunciation, install the Codex CLI and run `codex login`. Sign in with a ChatGPT account that has access to Astra 6.3. I tested this with Codex 0.180.0.
 
-Pick a take in the player and click **Diagnose take**. If you recorded three takes and picked the first for the preview, you can still check the third without changing your selection. Astra compares the two recordings and suggests what to try on the next take. Listen again before you change anything. A perfectly good reading can differ from Kyoko’s.
+Pick a take in the player and click **Diagnose take**. If you recorded three takes and picked the first for the preview, you can still check the third without changing your selection. Astra compares the two recordings and suggests what to try on the next take. Listen again before you change anything. A perfectly good reading can differ from the model’s.
 
 Recording, playback and furigana work locally. Diagnosis sends the line, the synthetic reading and the current take to OpenAI and counts against your ChatGPT usage. The booth keeps the feedback in the page until you reload it. Keep private manuscripts and recordings outside your Git checkout.
 

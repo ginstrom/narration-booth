@@ -88,7 +88,7 @@ let analyzing=''
 function showReport(){
  const take=$('takes').value
  const busy=analyzing && analyzing===take
- off('diagnose',!!analyzing||!state.codex||!state.voice)
+ off('diagnose',!!analyzing||!state.codex||!!state.voiceError)
  $('diagnose').disabled||=locked
  $('feedback').textContent=busy?'Comparing your take with the Japanese reading…':reports.get(take)||''
  $('feedback').hidden=!$('feedback').textContent
@@ -121,11 +121,11 @@ function go(n,latest=false){
  stopReading();$('error').textContent=''
  $('ruby').disabled=!c.ruby
  $('ruby').checked=!!c.ruby&&localStorage.getItem('furigana')==='true'
- off('reading',!state.voice)
- $('hint').textContent=[!state.voice?'Reading requires macOS say.':'',!c.ruby?'Install requirements.txt for furigana.':''].join(' ')
+ off('reading',!!state.voiceError)
+ $('hint').textContent=[state.voiceError||state.voice,!c.ruby?'Install requirements.txt for furigana.':''].join(' ')
  showLine()
  $('coach').hidden=!c.takes.length
- $('privacy').textContent=!state.voice?'Diagnosis requires a Japanese reading.':!state.codex?'Install Codex CLI and sign in with ChatGPT for diagnosis.':'Diagnose sends this line, the model reading and the auditioned take to OpenAI using your ChatGPT subscription.'
+ $('privacy').textContent=state.voiceError?'Diagnosis requires a Japanese reading.':!state.codex?'Install Codex CLI and sign in with ChatGPT for diagnosis.':'Diagnose sends this line, the model reading and the auditioned take to OpenAI using your ChatGPT subscription.'
  $('note').textContent=c.note;$('note').hidden=!c.note
  $('status').textContent=c.takes.length?(selected[c.id]?'Saved locally':'Excluded'):'Ready'
  $('list').replaceChildren()

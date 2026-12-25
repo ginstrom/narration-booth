@@ -25,6 +25,8 @@ def manuscript(path):
             if key in lines:
                 raise ValueError(f'Duplicate cue {key} in {path}')
             lines[key] = dict(id=key, chapter=chapter, text=text, note='')
+        elif key and (match := re.fullmatch(r'<!-- spoken: (.+?) -->', line)):
+            lines[key]['spoken'] = match[1]
         elif key and line.startswith('*'):
             lines[key]['note'] = line.strip('*')
     if not lines:
@@ -110,7 +112,7 @@ class Booth(BaseHTTPRequestHandler):
         if path == '/state':
             return self.reply(dict(lines=[dict(v, takes=takes(k), ruby=furigana.get(k)) for k,v in lines.items()],
                                    selected=choices(), episode=episode, title=os.getenv('BOOTH_TITLE', 'Narration booth'),
-                                   voice=voice, codex=bool(shutil.which("codex")),
+                                   voice=voice, voiceError=voice_error, codex=bool(shutil.which("codex")),
                                    icon=bool(icon), folder=str(DATA), processing=bool(render)))
         if re.fullmatch(r'/(?:\d+-\d+\.wav|preview\.wav|preview\.srt|edit\.json)', path):
             file = DATA / path[1:]
@@ -137,14 +139,14 @@ class Booth(BaseHTTPRequestHandler):
         if name and (name not in takes(key) or (DATA / name).is_symlink()):
             return self.send_error(400)
         text = lines[key]['text']
-        if not voice:
-            return self.reply(dict(error='Japanese playback requires macOS say.'), status=503)
+        if voice_error:
+            return self.reply(dict(error=voice_error), status=503)
         try:
-            audio = japanese.reference(DATA, text, voice)
+            audio = japanese.reference(DATA, lines[key].get('spoken', text), voice)
             if not name:
                 return self.reply(audio.read_bytes(), 'audio/wav')
-        except (OSError, subprocess.SubprocessError, RuntimeError):
-            return self.reply(dict(error='Check that macOS say, the Japanese voice and ffmpeg are installed.'), status=503)
+        except (OSError, subprocess.SubprocessError, RuntimeError, KeyError):
+            return self.reply(dict(error='Could not render the reading. Check the booth terminal for details.'), status=503)
         if not self.diagnosing.acquire(blocking=False):
             return self.reply(dict(error='A diagnosis is already running.'), status=409)
         try:
@@ -194,11 +196,23 @@ class Booth(BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('project', type=Path, help='Markdown file or numbered episode directory')
+    parser.add_argument('project', nargs='?', type=Path, help='Markdown file or numbered episode directory')
     parser.add_argument('--data', type=Path, default=os.getenv('BOOTH_DIR'))
     parser.add_argument('--episode', help='Label displayed beside the booth title')
+    parser.add_argument('--list-voices', action='store_true', help='List Japanese Office Species voices')
+    parser.add_argument('--voice', default=os.getenv('BOOTH_VOICE', japanese.DEFAULT_VOICE),
+                        help='Office Species voice (default ja_bobcat-a) or macOS voice name')
     parser.add_argument('--open', action='store_true', help='Open a browser on a free port')
     args = parser.parse_args()
+    if args.list_voices:
+        names = japanese.cast(japanese.office_audio())
+        if not names:
+            parser.error('Set OFFICE_SPECIES_HOME to your Office Species checkout.')
+        for name in names:
+            print(name, '(default)' if name == japanese.DEFAULT_VOICE else '')
+        parser.exit()
+    if args.project is None:
+        parser.error('Provide a manuscript or episode directory.')
     project = args.project.expanduser().resolve()
     if project.is_dir():
         script = project / 'docs' / f'{project.name}-narration.md'
@@ -215,7 +229,8 @@ if __name__ == '__main__':
         DATA.mkdir(parents=True, exist_ok=True)
     except (OSError, ValueError) as error:
         parser.error(str(error))
-    voice = os.getenv('BOOTH_VOICE', 'Kyoko') if shutil.which('say') else None
+    voice = args.voice
+    voice_error = japanese.voice_error(voice)
     furigana = japanese.readings(lines)
     icon = os.getenv('BOOTH_ICON')
     opening = args.open

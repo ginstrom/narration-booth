@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 
 import coach
@@ -20,6 +21,39 @@ class PracticeTest(unittest.TestCase):
         self.assertIn(('今日', 'きょう'), result['01'])
         self.assertIn(('読', 'よ'), result['01'])
         self.assertEqual(''.join(word for word, _ in result['01']), text)
+
+    def test_cast_and_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'audio'
+            root.mkdir()
+            (root / 'audio.toml').write_text('sample_rate = 48000')
+            (root / 'voices.toml').write_text(''.join(
+                f'[{name}]\nengine="chatterbox_multilingual"\nclips.neutral="clip.flac"\n'
+                for name in ('ja_bobcat-a', 'ja_bear')))
+            clip = root / 'clip.flac'
+            clip.write_bytes(b'first')
+            script = root / 'script.md'
+            script.write_text('01. 今日\n<!-- spoken: きょう -->')
+            env = dict(OFFICE_SPECIES_HOME=tmp, BOOTH_VOICE='ja_bobcat-a')
+            with server(script, '--voice', 'ja_bear', **env) as (request, _):
+                state = json.loads(request('/state'))
+                self.assertEqual(state['voice'], 'ja_bear')
+                self.assertEqual(state['lines'][0]['spoken'], 'きょう')
+                self.assertEqual(state['lines'][0]['text'], '今日')
+
+            def render(command, text):
+                self.assertEqual(command[:3], ['uv', 'run', '--script'])
+                self.assertEqual(text, 'きょう')
+                command[-1].write_bytes(audio())
+
+            with patch.object(japanese, 'office_audio', return_value=root), patch.object(
+                    japanese, 'run', side_effect=render) as run:
+                first = japanese.reference(root, 'きょう', japanese.DEFAULT_VOICE)
+                self.assertEqual(first, japanese.reference(root, 'きょう', 'ja_bobcat-a'))
+                self.assertNotEqual(first, japanese.reference(root, 'きょう', 'ja_bear'))
+                clip.write_bytes(b'second')
+                self.assertNotEqual(first, japanese.reference(root, 'きょう', 'ja_bobcat-a'))
+                self.assertEqual(run.call_count, 3)
 
     def test_wrong_take(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -38,7 +72,7 @@ class PracticeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / 'test.md'
             script.write_text('01. 今日はいい天気ですね。')
-            with server(script) as (request, folder):
+            with server(script, '--voice', 'Kyoko') as (request, folder):
                 wav = request('/reference/01', b'')
                 self.assertTrue(wav.startswith(b'RIFF'))
                 self.assertEqual(wav, request('/reference/01', b''))

@@ -1,5 +1,8 @@
 """Local reading aids for Japanese cues."""
 import hashlib
+import os
+import shutil
+import tomllib
 from pathlib import Path
 import re
 import subprocess
@@ -42,11 +45,53 @@ def ruby(tokenizer, text):
 
 
 speech_lock = Lock()
+RENDERER = Path(__file__).with_name('render_voice.py')
+DEFAULT_VOICE = 'ja_bobcat-a'
+
+
+def office_audio():
+    home = Path(os.getenv('OFFICE_SPECIES_HOME', RENDERER.resolve().parents[1] / 'office-species'))
+    return home.expanduser().resolve() / 'audio'
+
+
+def cast(root):
+    if not (root / 'voices.toml').is_file():
+        return {}
+    with (root / 'voices.toml').open('rb') as file:
+        voices = tomllib.load(file)
+    return {name: voice for name, voice in voices.items()
+            if name.startswith('ja_') and voice.get('engine') == 'chatterbox_multilingual'}
+
+
+def voice_error(voice):
+    if not voice.startswith('ja_'):
+        return '' if shutil.which('say') else 'System voices require macOS say.'
+    root = office_audio()
+    voices = cast(root)
+    if not voices:
+        return 'Set OFFICE_SPECIES_HOME to your Office Species checkout.'
+    if voice not in voices:
+        return 'Unknown Japanese voice. Choose from ' + ', '.join(voices)
+    if not (root / voices[voice]['clips']['neutral']).is_file():
+        return 'The reference clip is missing from Office Species.'
+    return '' if shutil.which('uv') else 'Install uv to render Japanese readings.'
+
+
+def run(command, text=''):
+    result = subprocess.run(command, input=text.encode(), timeout=600)
+    print(command[0], 'exit_code', result.returncode, flush=True)
+    result.check_returncode()
 
 
 def reference(data, text, voice):
     cache = data / 'references'
-    key = hashlib.sha256((voice + '\0' + text).encode()).hexdigest()
+    digest = hashlib.sha256((voice + '\0' + text).encode())
+    if voice.startswith('ja_'):
+        root = office_audio()
+        clip = root / cast(root)[voice]['clips']['neutral']
+        for file in (root / 'audio.toml', root / 'voices.toml', clip, RENDERER, Path(__file__)):
+            digest.update(file.read_bytes())
+    key = digest.hexdigest()
     audio = cache / (key + '.wav')
     with speech_lock:
         if cache.is_symlink() or audio.is_symlink():
@@ -55,15 +100,18 @@ def reference(data, text, voice):
             return audio
         cache.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
-            source = Path(tmp) / 'line.aiff'
             wav = Path(tmp) / 'line.wav'
-            for command in (['say', '-v', voice, '-o', source],
-                            ['ffmpeg', '-v', 'error', '-i', source, '-ac', '1', '-ar', '24000', wav]):
-                result = subprocess.run(command, input=text.encode() if command[0] == 'say' else b'',
-                                        timeout=60)
-                print(command[0], 'exit_code', result.returncode, flush=True)
-                result.check_returncode()
+            if voice.startswith('ja_'):
+                run(['uv', 'run', '--script', RENDERER, root, voice, wav], text)
+            else:
+                source = Path(tmp) / 'line.aiff'
+                run(['say', '-v', voice, '-o', source], text)
+                run(['ffmpeg', '-v', 'error', '-i', source, '-ac', '1', '-ar', '24000', wav])
             if wav.stat().st_size < 1000:
-                raise RuntimeError('Empty reading. Check the Japanese voice in macOS settings.')
+                raise RuntimeError('Empty reading')
             wav.replace(audio)
     return audio
+
+
+def spoken(tokenizer, text):
+    return ''.join(kana or surface for surface, kana in ruby(tokenizer, text))
