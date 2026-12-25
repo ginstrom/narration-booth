@@ -14,6 +14,26 @@ import japanese
 from test_booth import server, audio
 
 
+def fake_coach(folder):
+    entry = folder / 'offline.py'
+    entry.write_text(f"""
+import runpy, sys
+sys.path.insert(0, {str(Path(coach.__file__).parent)!r})
+import coach, japanese
+japanese.voice_error = lambda voice: ''
+japanese.reference = lambda folder, target, voice: target + '/' + voice
+count = 0
+async def diagnose(text, reference, take):
+    global count
+    count += 1
+    return dict(summary=text + '/' + reference + '/' + str(count),
+                issues=[dict(type='pitch', phrase=text, suggestion='Listen again')])
+coach.diagnose = diagnose
+runpy.run_module('booth', run_name='__main__')
+""")
+    return entry
+
+
 class PracticeTest(unittest.TestCase):
     def test_ruby(self):
         text = '今日は 日本語を読みます。'
@@ -167,6 +187,44 @@ class PracticeTest(unittest.TestCase):
                     self.assertEqual(clip.getnchannels(), 2)
                     self.assertEqual(clip.readframes(48000), frames)
 
+    def test_solo_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / 'test.md'
+            script.write_text('01. 今日。\n<!-- spoken: きょう。 -->')
+            with server(script, '--voice', 'Kyoko') as (request, folder):
+                name = json.loads(request('/record/01', audio()))['01']
+                log = json.loads(request('/log/' + name))
+                self.assertEqual(log['step'], 'solo')
+                self.assertEqual(log['duration'], 1)
+                self.assertEqual(log['speed'], 1)
+                self.assertTrue(log['recorded'])
+                self.assertEqual(log['diagnoses'], [])
+                self.assertEqual(log['cues'][0]['target'], 'きょう。')
+                self.assertEqual(log['voice'], 'Kyoko')
+            script.write_text('01. 明日。')
+            entry = fake_coach(Path(tmp))
+            sidecar = (folder / name).with_suffix('.json')
+            with server(script, '--voice', 'Other', entry=entry) as (request, _):
+                for n in (1, 2):
+                    saved = json.loads(request('/diagnose/01/' + name, b''))
+                    self.assertEqual(len(saved['diagnoses']), n)
+                    self.assertEqual(saved['diagnoses'][-1]['summary'], f'今日。/きょう。/Kyoko/{n}')
+                self.assertEqual(json.loads(sidecar.read_text()), saved)
+            with server(script, entry=entry) as (request, _):
+                self.assertEqual(json.loads(request('/log/' + name))['diagnoses'], saved['diagnoses'])
+                sidecar.write_text('{')
+                for path, body in [('/log/' + name, None), ('/diagnose/01/' + name, b'')]:
+                    with self.assertRaises(HTTPError) as error:
+                        request(path, body)
+                    error.exception.close()
+                    self.assertEqual(error.exception.code, 422)
+                self.assertEqual(sidecar.read_text(), '{')
+                sidecar.unlink()
+                self.assertIsNone(json.loads(request('/log/' + name))['recorded'])
+                old = json.loads(request('/diagnose/01/' + name, b''))
+                self.assertIsNone(old['recorded'])
+                self.assertEqual(old['cues'][0]['target'], '明日。')
+
     def test_wrong_take(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / 'test.md'
@@ -204,7 +262,7 @@ class FakeServer:
             dict(id=2, result=dict(account=dict(type=login))),
             dict(id=3, result=dict(model=coach.MODEL, thread=dict(id='abc'))),
             dict(id=4, result={}),
-            dict(method='item/completed', params=dict(item=dict(type='agentMessage', text='Try again'))),
+            dict(method='item/completed', params=dict(item=dict(type='agentMessage', text=json.dumps(dict(summary='Try again', issues=[]))))),
             dict(method='turn/completed', params=dict(turn=dict(status='completed'))),
         ])
 
@@ -222,10 +280,19 @@ class CoachTest(unittest.IsolatedAsyncioTestCase):
     async def test_audio_order(self):
         process = FakeServer('chatgpt')
         answer = await coach.compare(process, '/tmp', '今日', 'model.wav', 'take.wav')
-        self.assertEqual(answer, 'Try again')
+        self.assertEqual(answer, dict(summary='Try again', issues=[]))
+        self.assertEqual(process.messages[-1]['params']['outputSchema'], coach.REPORT)
         self.assertEqual(process.messages[-2]['params']['model'], 'gpt-6.3-astra')
         self.assertEqual(process.messages[-1]['params']['input'][1:], [
             dict(type='localAudio', path='model.wav'), dict(type='localAudio', path='take.wav')])
+
+    def test_structured_issues(self):
+        issue = dict(type='vowel length', phrase='今日', suggestion='Hold the vowel.')
+        report = dict(summary='One issue', issues=[issue])
+        self.assertEqual(coach.validate_report(report), report)
+        for invalid in ([dict(issue, type='other')], [dict(issue, phrase='')], [{}], [issue]*4, None):
+            with self.assertRaises(ValueError):
+                coach.validate_report(dict(report, issues=invalid))
 
     async def test_no_api_billing(self):
         process = FakeServer('apiKey')

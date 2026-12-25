@@ -41,14 +41,13 @@ The booth records the model and microphone on separate channels of one stereo fi
 
 Section recordings stay in `practice/`, apart from video takes. Each WAV has a JSON file with the date, step, speed, voice, cue times, original text, any spoken overrides and the timing comparison.
 
-### 3. Practice log
+### 3. Practice log (done)
 
-- Extend the recording details we save for repeats and shadowing to solo takes. Keep the original text and target reading so editing a cue won’t change the record of what you practiced.
-- Save each diagnosis. It currently disappears when the page reloads.
-- Ask for issues in a fixed form: type (vowel length, doubled consonant, pitch, rhythm, misread kanji), phrase and suggestion. They can then be counted.
-- Keep shadowed recordings separate from solo ones in any measure of progress.
+Each solo take has a JSON file next to the WAV. It keeps the original line, target reading and voice so you can still check the take after you edit the script. For older takes we only know what the script said when you first asked for a diagnosis.
 
-The log stays in the booth folder next to the recordings.
+The booth saves each diagnosis with the date and model. Astra gives the phrase and a suggestion for each issue it flags under vowel length, doubled consonant, pitch, rhythm or misread kanji. Other observations go in the summary.
+
+Solo, repeat and shadow recordings each have their own step in the log. When we measure progress, compare solo takes with other solo takes and count each take once, even if you asked for several diagnoses.
 
 ### 4. Full run
 

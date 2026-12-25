@@ -80,7 +80,15 @@ To check your pronunciation, install the Codex CLI and run `codex login`. Sign i
 
 Pick a take in the player and click **Diagnose take**. If you recorded three takes and picked the first for the preview, you can still check the third without changing your selection. Astra compares the two recordings and suggests what to try on the next take. Listen again before you change anything. A perfectly good reading can differ from the model’s.
 
-Recording, playback and furigana work locally. Diagnosis sends the line, the synthetic reading and the current take to OpenAI and counts against your ChatGPT usage. The booth keeps the feedback in the page until you reload it. Keep private manuscripts and recordings outside your Git checkout.
+Recording, playback and furigana work locally. Diagnosis sends the line, the synthetic reading and the current take to OpenAI and counts against your ChatGPT usage. Keep private manuscripts and recordings outside your Git checkout.
+
+### Practice log
+
+Pick a take to see the line you recorded and the latest diagnosis. Click **Diagnose again** for a second opinion. You can use the menu below the button to go back to an earlier diagnosis.
+
+Each solo WAV has a JSON file beside it with the date, duration, line, target reading, voice and all the diagnoses for that take. If you change the manuscript or switch voices, the booth still uses the original line and voice when you ask for a diagnosis.
+
+For takes made before the booth kept a log, check the line above the button first. The booth uses the current script and voice for the first diagnosis, then saves them for next time.
 
 ## Compare mixes
 

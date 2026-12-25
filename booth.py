@@ -1,6 +1,8 @@
 """Record a Markdown manuscript one cue at a time."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
+from datetime import datetime, timezone
+from tempfile import TemporaryDirectory
 from pathlib import Path
 import asyncio, shutil
 import coach, japanese, shadow
@@ -56,6 +58,40 @@ def choices():
 
 def takes(key):
     return sorted(p.name for p in DATA.glob(f'{key}-*.wav'))
+
+
+def solo_log(key, name):
+    path = (DATA / name).with_suffix('.json')
+    if path.is_symlink():
+        raise ValueError('Invalid practice log path')
+    if path.exists():
+        log = json.loads(path.read_text(encoding='utf-8'))
+        cue = log['cues'][0]
+        if (log['step'] != 'solo' or cue['id'] != key or not isinstance(cue['text'], str)
+                or not isinstance(cue['target'], str) or not isinstance(log['voice'], str)
+                or not isinstance(log['diagnoses'], list)):
+            raise ValueError('Invalid practice log')
+        for report in log['diagnoses']:
+            if not isinstance(report['diagnosed'], str):
+                raise ValueError('Invalid diagnosis date')
+            coach.validate_report(dict(summary=report['summary'], issues=report['issues']))
+        return log
+    # Older recordings have no snapshot. Keep that distinction even after diagnosis.
+    return solo_snapshot(key, recorded=None)
+
+
+def solo_snapshot(key, recorded):
+    line = lines[key]
+    cue = dict(id=key, text=line['text'], spoken=line.get('spoken'),
+               target=line.get('spoken', line['text']))
+    return dict(step='solo', recorded=recorded, voice=voice, speed=1, cues=[cue], diagnoses=[])
+
+
+def write_log(wav, log):
+    with TemporaryDirectory(dir=wav.parent) as folder:
+        temp = Path(folder) / 'log.json'
+        temp.write_text(json.dumps(log, ensure_ascii=False, indent=2), encoding='utf-8')
+        temp.replace(wav.with_suffix('.json'))
 
 
 def shadows():
@@ -156,6 +192,15 @@ class Booth(BaseHTTPRequestHandler):
             if query and not re.fullmatch(r'mode=(Raw|Light|Drier)', query):
                 return self.send_error(400)
             return self.audition(file, query[5:] or 'Raw', practice=True)
+        if match := re.fullmatch(r'/log/((\d+)-\d+\.wav)', path):
+            name, key = match.groups()
+            if key not in lines or name not in takes(key) or (DATA / name).is_symlink():
+                return self.send_error(404)
+            try:
+                log = solo_log(key, name)
+                return self.reply(dict(log, voiceError=japanese.voice_error(log['voice'])))
+            except (ValueError, OSError, KeyError, IndexError, TypeError):
+                return self.reply(dict(error='Could not read the practice log for this take.'), status=422)
         if path == '/state':
             return self.reply(dict(lines=[dict(v, takes=takes(k), ruby=furigana.get(k)) for k,v in lines.items()],
                                    selected=choices(), shadows=shadows(), episode=episode, title=os.getenv('BOOTH_TITLE', 'Narration booth'),
@@ -211,7 +256,8 @@ class Booth(BaseHTTPRequestHandler):
             return self.send_error(400)
         if name and (name not in takes(key) or (DATA / name).is_symlink()):
             return self.send_error(400)
-        text = lines[key]['text']
+        if name:
+            return self.diagnose(key, name)
         if voice_error:
             return self.reply(dict(error=voice_error), status=503)
         try:
@@ -224,19 +270,38 @@ class Booth(BaseHTTPRequestHandler):
                     self.prepared[keys[0], step] = cues
                 return self.reply(audio, 'audio/wav', X_Cues=json.dumps(cues))
             audio = reading(key)
-            if not name:
-                return self.reply(audio.read_bytes(), 'audio/wav')
+            return self.reply(audio.read_bytes(), 'audio/wav')
         except (OSError, subprocess.SubprocessError, RuntimeError, KeyError):
             return self.reply(dict(error='Could not render the reading. Check the booth terminal for details.'), status=503)
+
+    def diagnose(self, key, name):
         if not self.diagnosing.acquire(blocking=False):
             return self.reply(dict(error='A diagnosis is already running.'), status=409)
         try:
-            answer = asyncio.run(coach.diagnose(text, audio, DATA / name))
-            return self.reply(dict(answer=answer))
-        except asyncio.TimeoutError:
-            return self.reply(dict(error='Astra timed out. Try again.'), status=504)
-        except (RuntimeError, OSError, ValueError, KeyError) as error:
-            return self.reply(dict(error=f'Check Codex and your ChatGPT login. {error}'), status=503)
+            try:
+                log = solo_log(key, name)
+            except (ValueError, OSError, KeyError, IndexError, TypeError):
+                return self.reply(dict(error='Could not read the practice log for this take.'), status=422)
+            cue = log['cues'][0]
+            if error := japanese.voice_error(log['voice']):
+                return self.reply(dict(error=error), status=503)
+            try:
+                audio = japanese.reference(DATA, cue['target'], log['voice'])
+            except (OSError, subprocess.SubprocessError, RuntimeError, KeyError):
+                return self.reply(dict(error='Could not render the saved reading.'), status=503)
+            try:
+                result = asyncio.run(coach.diagnose(cue['text'], audio, DATA / name))
+            except asyncio.TimeoutError:
+                return self.reply(dict(error='Astra timed out. Try again.'), status=504)
+            except (RuntimeError, OSError, ValueError, KeyError) as error:
+                return self.reply(dict(error=f'Diagnosis failed. {error}'), status=503)
+            log['diagnoses'].append(dict(result, model=coach.MODEL,
+                                         diagnosed=datetime.now(timezone.utc).isoformat()))
+            try:
+                write_log(DATA / name, log)
+            except OSError:
+                return self.reply(dict(error='Could not save the diagnosis. Check the booth folder.'), status=500)
+            return self.reply(log)
         finally:
             self.diagnosing.release()
 
@@ -285,6 +350,13 @@ class Booth(BaseHTTPRequestHandler):
                 metadata.write_text(json.dumps(details, ensure_ascii=False, indent=2))
                 temp.replace(folder / name)
                 return self.reply(dict(name=name))
+            log = solo_snapshot(key, datetime.now(timezone.utc).isoformat())
+            with wave.open(str(temp)) as clip:
+                log['duration'] = clip.getnframes() / clip.getframerate()
+            try:
+                write_log(folder / name, log)
+            except OSError:
+                return self.reply(dict(error='Could not save the practice log. Check the booth folder.'), status=500)
             temp.replace(folder / name)
             selected.setdefault(key, name)
         elif action == 'choose' and body.decode() in takes(key):

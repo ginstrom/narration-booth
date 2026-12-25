@@ -25,8 +25,10 @@ td,th{padding:6px 4px}td button{padding:5px 8px;white-space:nowrap}
 <p id="error" role="alert"></p><button hidden id="retry">Retry saving</button>
 <div class="row" id="review"><select aria-label="Audition take" id="takes"></select><audio id="player" controls></audio><button id="keep">Use take</button><button id="skip">Exclude</button></div>
 <div id="coach" hidden>
+<p id="snapshot" class="savedLine"></p>
 <button id="diagnose">Diagnose take · Astra 6.3</button>
-<p id="privacy"></p><p role="status" id="feedback" hidden></p>
+<p id="privacy"></p><select id="history" aria-label="Saved diagnoses" hidden></select>
+<p role="status" id="feedback" hidden></p>
 </div>
 <div id="shadowReview" hidden>
 <div class="row"><select id="sessions" aria-label="Practice recording"></select><audio controls id="duet"></audio></div>
@@ -182,28 +184,55 @@ $('player').onerror=()=>{
  $('error').textContent=$('mode').value==='Raw'?'Could not play this take.':'Could not process this take. Choose Raw to hear the recording.'
 }
 function showMode(){$('playback').textContent='Takes play '+($('mode').value==='Raw'?'raw':'with '+$('mode').value+' processing')}
-const reports=new Map()
+const logs=new Map(),errors=new Map()
 let analyzing=''
 function showReport(){
- const take=$('takes').value
- const busy=analyzing && analyzing===take
- off('diagnose',!!analyzing||!state.codex||!!state.voiceError)
+ const take=$('takes').value,log=logs.get(take),cue=log?.cues[0]
+ const history=$('history'),reports=log?.diagnoses||[]
+ off('diagnose',!!analyzing||!state.codex||!log||!!log.voiceError)
  $('diagnose').disabled||=locked
- $('feedback').textContent=busy?'Comparing your take with the Japanese reading…':reports.get(take)||''
+ $('diagnose').textContent=reports.length?'Diagnose again · Astra 6.3':'Diagnose take · Astra 6.3'
+ $('snapshot').textContent=log?[
+  log.recorded?'Solo · '+new Date(log.recorded).toLocaleString():'Older take · '+(reports.length?'Using the script from the first diagnosis':'Using the current script'),
+  log.voice,cue.text,cue.target!==cue.text?cue.target:''
+ ].filter(Boolean).join(' · '):''
+ $('privacy').textContent=log?.voiceError||(!state.codex?'Install Codex CLI and sign in with ChatGPT for diagnosis.':'Diagnose sends the line shown above, its model reading and this take to OpenAI using your ChatGPT subscription.')
+ history.replaceChildren(...reports.map((report,j)=>new Option('Diagnosis '+(j+1)+' · '+new Date(report.diagnosed).toLocaleString(),j)).reverse())
+ history.hidden=reports.length<2
+ showFeedback()
+}
+function showFeedback(){
+ const take=$('takes').value
+ const report=logs.get(take)?.diagnoses[$('history').value]
+ const parts=[analyzing===take?'Comparing your take with the Japanese reading…':errors.get(take)]
+ if(report){
+  parts.push(new Date(report.diagnosed).toLocaleString()+' · '+report.summary)
+  for(const issue of report.issues)parts.push(issue.phrase+' · '+issue.type+'\n'+issue.suggestion)
+ }
+ $('feedback').textContent=parts.filter(Boolean).join('\n\n')
  $('feedback').hidden=!$('feedback').textContent
+}
+$('history').onchange=showFeedback
+async function loadReport(take){
+ showReport()
+ if(logs.has(take))return
+ try{
+  const log=await request('log/'+take)
+  if(!logs.has(take)){logs.set(take,log);errors.delete(take)}
+ }catch(e){errors.set(take,e.message)}
+ if($('takes').value===take)showReport()
 }
 $('diagnose').onclick=async()=>{
  const take=$('takes').value
- analyzing=take;showReport()
+ analyzing=take;errors.delete(take);showReport()
  try{
-  const result=await request('diagnose/'+state.lines[i].id+'/'+take,'')
-  reports.set(take,result.answer)
- }catch(e){reports.set(take,e.message)}
+  logs.set(take,await request('diagnose/'+state.lines[i].id+'/'+take,''))
+ }catch(e){errors.set(take,e.message)}
  finally{analyzing='';showReport()}
 }
 function audition(){
- showReport()
  const take=$('takes').value
+ loadReport(take)
  $('player').src='/'+take+'?mode='+$('mode').value
  const chosen=state.selected[state.lines[i].id]===take
  $('keep').textContent=chosen?'✓ Selected':'Use take'
@@ -225,7 +254,6 @@ function go(n,latest=false,listening=false){
  $('hint').textContent=[state.voiceError||state.voice,!c.ruby?'Install requirements.txt for furigana.':''].join(' ')
  showLine()
  $('coach').hidden=!c.takes.length
- $('privacy').textContent=state.voiceError?'Diagnosis requires a Japanese reading.':!state.codex?'Install Codex CLI and sign in with ChatGPT for diagnosis.':'Diagnose sends this line, the model reading and the auditioned take to OpenAI using your ChatGPT subscription.'
  $('note').textContent=c.note;$('note').hidden=!c.note
  $('status').textContent=c.takes.length?(selected[c.id]?'Saved locally':'Excluded'):'Ready'
  $('list').replaceChildren()
