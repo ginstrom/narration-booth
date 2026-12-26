@@ -56,8 +56,11 @@ def choices():
     return json.loads(CHOICES.read_text()) if CHOICES.exists() else {}
 
 
-def takes(key):
-    return sorted(p.name for p in DATA.glob(f'{key}-*.wav'))
+def takes(key, folder=None):
+    folder = folder or DATA
+    if folder.is_symlink():
+        return []
+    return sorted(p.name for p in folder.glob(f'{key}-*.wav') if not p.is_symlink())
 
 
 def take_log(folder, key, name, step):
@@ -187,7 +190,7 @@ class Booth(BaseHTTPRequestHandler):
             return self.study(*match.groups(), query=query)
         if path in ('/runs.js', '/progress.js'):
             return self.reply((HERE / path[1:]).read_bytes(), 'text/javascript; charset=utf-8')
-        if path == '/':
+        if path in ('/', '/practice', '/practice/cues'):
             return self.reply((HERE / 'index.html').read_bytes(), 'text/html; charset=utf-8')
         if path == '/bear.png' and icon:
             return self.reply(Path(icon).read_bytes(), 'image/png')
@@ -203,11 +206,16 @@ class Booth(BaseHTTPRequestHandler):
             if query and not re.fullmatch(r'mode=(Raw|Light|Drier)', query):
                 return self.send_error(400)
             return self.audition(file, query[5:] or 'Raw', practice=True)
-        if match := re.fullmatch(r'/log/((\d+)-\d+\.wav)', path):
-            name, key = match.groups()
-            if key not in lines or name not in takes(key) or (DATA / name).is_symlink():
+        if match := re.fullmatch(r'/(log|solo/log|solo)/((\d+)-\d+\.wav)', path):
+            route, name, key = match.groups()
+            folder = DATA if route == 'log' else DATA / 'solo'
+            if key not in lines or name not in takes(key, folder):
                 return self.send_error(404)
-            return self.read_log(DATA, key, name, 'solo')
+            if route == 'solo':
+                if query and not query.startswith('mode='):
+                    return self.send_error(400)
+                return self.audition(folder / name, query[5:] or 'Raw')
+            return self.read_log(folder, key, name, 'solo')
         if path == '/runs':
             folder = DATA / 'runs'
             return self.reply([] if folder.is_symlink() else sorted(
@@ -215,11 +223,13 @@ class Booth(BaseHTTPRequestHandler):
                 reverse=True))
         if match := re.fullmatch(r'/runs/(\d+)(?:/(audio|\d+))?', path):
             return self.run_review(*match.groups())
-        if path == '/state':
-            return self.reply(dict(lines=[dict(v, takes=takes(k), ruby=furigana.get(k)) for k,v in lines.items()],
-                                   selected=choices(), shadows=shadows(), episode=episode, title=os.getenv('BOOTH_TITLE', 'Narration booth'),
+        if path in ('/state', '/solo/state'):
+            rehearsal = path == '/solo/state'
+            folder = DATA / 'solo' if rehearsal else DATA
+            return self.reply(dict(lines=[dict(v, takes=takes(k, folder), ruby=furigana.get(k)) for k,v in lines.items()],
+                                   selected={} if rehearsal else choices(), shadows=shadows(), episode=episode, title=os.getenv('BOOTH_TITLE', 'Narration booth'),
                                    voice=voice, voiceError=voice_error, codex=bool(shutil.which("codex")),
-                                   icon=bool(icon), folder=str(DATA), processing=bool(render)))
+                                   icon=bool(icon), folder=str(folder), processing=bool(render)))
         if re.fullmatch(r'/(?:\d+-\d+\.wav|preview\.wav|preview\.srt|edit\.json)', path):
             file = DATA / path[1:]
             if match := re.fullmatch(r'mode=(\w+)', query):
@@ -349,8 +359,13 @@ class Booth(BaseHTTPRequestHandler):
                 return self.reply(dict(id=ident))
             except (OSError, ValueError, KeyError, TypeError):
                 return self.reply(dict(error='Could not add the exercise. Refresh and try again.'), status=422)
-        match = re.fullmatch(r'/(reference|section|repeat|repeat-section|diagnose)/(\d+)(?:/(\d+-\d+\.wav))?', self.path)
-        if match:
+        if match := re.fullmatch(r'/(solo/)?diagnose/(\d+)/(\d+-\d+\.wav)', self.path):
+            solo, key, name = match.groups()
+            folder = DATA / 'solo' if solo else DATA
+            if key not in lines or name not in takes(key, folder):
+                return self.send_error(400)
+            return self.diagnose(key, name, folder, 'solo')
+        if match := re.fullmatch(r'/(reference|section|repeat|repeat-section)/(\d+)', self.path):
             return self.practice(*match.groups())
         with self.lock:
             self.save()
@@ -358,13 +373,9 @@ class Booth(BaseHTTPRequestHandler):
     diagnosing = Lock()
     prepared = {}  # Immutable manuscript and voice for the lifetime of this server.
 
-    def practice(self, action, key, name):
-        if key not in lines or (action == 'diagnose') != bool(name):
+    def practice(self, action, key):
+        if key not in lines:
             return self.send_error(400)
-        if name and (name not in takes(key) or (DATA / name).is_symlink()):
-            return self.send_error(400)
-        if name:
-            return self.diagnose(key, name, DATA, 'solo')
         if voice_error:
             return self.reply(dict(error=voice_error), status=503)
         try:
@@ -424,14 +435,18 @@ class Booth(BaseHTTPRequestHandler):
                 return self.reply(dict(error='Invalid run audio or cue times.'), status=422)
         if match := re.fullmatch(r'/runs/(\d+)/(\d+)', self.path):
             return self.run_review(*match.groups(), mark=True)
-        selected = {} if prompt else choices()
+        solo = re.fullmatch(r'/solo/record/(\d+)', self.path)
+        selected = {} if prompt or solo else choices()
         if self.path in ('/compose', '/compose/Drier', '/compose/Light', '/compose/Raw') and selected:
             mode = self.path.split('/')[-1] if self.path != '/compose' else ('Drier' if render else 'Raw')
             if not render and mode != 'Raw':
                 return self.send_error(503)
             compose(selected, mode)
             return self.reply(dict(count=len(selected), mode=mode))
-        action, _, key = ('record', '', '01') if prompt else self.path[1:].partition('/')
+        if prompt or solo:
+            action, key = 'record', '01' if prompt else solo[1]
+        else:
+            action, _, key = self.path[1:].partition('/')
         size = int(self.headers.get('Content-Length', 0))
         if (not prompt and key not in lines) or not 0 <= size <= 16_000_000:
             return self.send_error(400)
@@ -439,6 +454,11 @@ class Booth(BaseHTTPRequestHandler):
         if action in ('record', 'shadow'):
             practice = action == 'shadow'
             folder = DATA / 'practice' if practice else (exercise_folder or DATA)
+            if solo:
+                folder = DATA / 'solo'
+                if folder.is_symlink():
+                    return self.send_error(400)
+                folder.mkdir(exist_ok=True)
             if practice:
                 if folder.is_symlink() or section(key)[0] != key:
                     return self.send_error(400)
@@ -484,7 +504,7 @@ class Booth(BaseHTTPRequestHandler):
             except OSError:
                 return self.reply(dict(error='Could not save the practice log. Check the booth folder.'), status=500)
             temp.replace(folder / name)
-            if prompt:
+            if prompt or solo:
                 return self.reply(dict(name=name))
             selected.setdefault(key, name)
         elif action == 'choose' and body.decode() in takes(key):

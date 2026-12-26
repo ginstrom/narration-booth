@@ -1,5 +1,5 @@
 // Full runs use their own recorder. Cue changes never interrupt the stream.
-const runDialog=$('runDialog'),runAudio=$('runAudio')
+const runAudio=$('runAudio')
 let runCapture,runUpload,runTimer,runStart,runSettings
 function clock(seconds){
  const s=Math.floor(seconds)
@@ -8,20 +8,22 @@ function clock(seconds){
 function runError(error){$('runError').textContent=error.message}
 function runBusy(value){
  lock(value)
- $('runClose').disabled=value
+ document.body.classList.toggle('capturing',value)
  $('setup').hidden=value
  $('liveRun').hidden=!value
  $('runRetry').hidden=true
 }
-runDialog.oncancel=e=>{if(locked)e.preventDefault()}
-runDialog.onclose=()=>runAudio.pause()
-$('runClose').onclick=()=>runDialog.close()
-$('openRun').onclick=async()=>{
- pausePlayers();stopReading()
- runDialog.showModal()
- $('target').value=localStorage.getItem('target-'+state.episode)||10
- await listRuns()
+function cuePrompt(line,notes){
+ return notes?(line.note||line.chapter||'Cue '+line.id):line.text
 }
+if(running)initialLoad.then(()=>{
+ if(!state)return
+ $('target').value=localStorage.getItem('target-'+state.episode)||10
+ $('scope').textContent=state.lines.length+' CUES · '+state.episode
+ $('notesOnly').onchange=()=>{$('firstPrompt').textContent=cuePrompt(state.lines[0],$('notesOnly').checked)}
+ $('notesOnly').onchange()
+ listRuns()
+})
 async function listRuns(){
  try{
   const names=await request('runs')
@@ -61,10 +63,9 @@ async function reviewRun(){
    const cell=row.insertCell()
    if(n<0)cell.textContent='Removed'
    else{
-    const practice=action('Practice',()=>{
-     runDialog.close();$('hide').checked=false;$('hide').onchange()
-     go(n);$('line').scrollIntoView({block:'center'})
-    })
+    const practice=document.createElement('a')
+    practice.href='/practice/cues?cue='+cue.id
+    practice.textContent='Practice'
     cell.append(practice)
     if(state.lines[n].text!==cue.text)cell.append(' Script changed')
    }
@@ -86,7 +87,7 @@ function tickRun(){
 function runCue(){
  const index=runSettings.starts.length-1,line=state.lines[index]
  $('runHeading').textContent=(index+1)+' / '+state.lines.length+' · '+line.chapter
- $('prompt').textContent=runSettings.notes?(line.note||line.chapter||'Cue '+line.id):line.text
+ $('prompt').textContent=cuePrompt(line,runSettings.notes)
  $('advance').disabled=index===state.lines.length-1
  tickRun()
 }
@@ -111,7 +112,7 @@ $('beginRun').onclick=async()=>{
  $('runClock').textContent=$('runHeading').textContent=''
  let mic
  try{
-  mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})
+  mic=await microphone()
   runCapture=new MediaRecorder(mic,{audioBitsPerSecond:192000})
   const parts=[]
   runSettings={target,notes:$('notesOnly').checked,starts:[0]}

@@ -34,6 +34,29 @@ class ProgressTest(unittest.TestCase):
             self.assertEqual([p['count'] for p in result['phrases']], [2, 2])
             self.assertEqual([p['target'] for p in result['phrases']], ['今日', 'きょうです'])
 
+    def test_solo_practice_stays_out_of_narration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / 'talk.md'
+            script.write_text('03. 今日')
+            with server(script, '--voice', 'Kyoko', entry=fake_coach(Path(tmp))) as (request, folder):
+                solo = json.loads(request('/solo/record/03', audio()))['name']
+                self.assertFalse((folder / 'choices.json').exists())
+                self.assertEqual(json.loads(request('/state'))['lines'][0]['takes'], [])
+                self.assertEqual(request('/solo/' + solo + '?mode=Raw'), (folder / 'solo' / solo).read_bytes())
+                request('/solo/diagnose/03/' + solo, b'')
+                self.assertEqual(len(json.loads(request('/solo/log/' + solo))['diagnoses']), 1)
+                selected = json.loads(request('/record/03', audio()))
+                request('/diagnose/03/' + selected['03'], b'')
+                request('/solo/record/03', audio())
+                practice = json.loads(request('/solo/state'))
+                self.assertEqual(practice['selected'], {})
+                self.assertEqual(len(practice['lines'][0]['takes']), 2)
+                self.assertEqual(json.loads(request('/state'))['selected'], selected)
+                self.assertEqual(json.loads(request('/state'))['lines'][0]['takes'], [selected['03']])
+                self.assertEqual(json.loads(request('/progress'))['phrases'][0]['count'], 2)
+                with self.assertRaises(HTTPError):
+                    request('/choose/03', solo.encode())
+
     def test_due_dates(self):
         recordings = [dict(recorded='2026-12-28T12:00:00')]
         for step, day in [('drill', date(2026, 12, 31)), ('monthly', date(2027, 1, 1))]:

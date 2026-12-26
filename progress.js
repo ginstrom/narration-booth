@@ -1,13 +1,13 @@
 const panel=$('progressDialog')
 $('closeProgress').onclick=()=>panel.close()
 $('openProgress').onclick=async()=>{
- pausePlayers();stopReading()
+ pausePlayers();stopReading();$('runAudio').pause()
  panel.showModal()
  await loadProgress()
 }
 function studyLink(id,text){
  const link=document.createElement('a')
- link.href='?exercise='+id;link.textContent=text
+ link.href='/practice/cues?exercise='+id;link.textContent=text
  return link
 }
 async function addPrompt(details){
@@ -96,7 +96,7 @@ async function loadProgress(){
   menu.value=state.lines[i].id
  }catch(e){$('progressError').textContent=e.message}
 }
-if(!exercise&&location.hash==='#progress'){
+if(rehearsal&&location.hash==='#progress'){
  window.addEventListener('load',async()=>{
   await initialLoad
   if(state)$('openProgress').click()

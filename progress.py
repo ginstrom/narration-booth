@@ -18,8 +18,11 @@ def trends(data):
     months = defaultdict(Counter)
     phrases = {}
     skipped = 0
-    # Only top-level WAVs are solo takes. Section, run and drill audio live below them.
-    for wav in sorted(data.glob('*.wav'), key=lambda p: p.name.split('-')[-1]):
+    # Include previous solo diagnoses and new rehearsals, skipping runs and drills.
+    recordings = list(data.glob('*.wav'))
+    if not (data / 'solo').is_symlink():
+        recordings.extend((data / 'solo').glob('*.wav'))
+    for wav in sorted(recordings, key=lambda p: p.name.split('-')[-1]):
         path = wav.with_suffix('.json')
         if not re.fullmatch(r'\d+-\d+\.wav', wav.name) or not path.exists():
             continue
